@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from datetime import datetime, time
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,15 +27,6 @@ class Target:
 
 
 @dataclass(frozen=True, slots=True)
-class AiTopicSettings:
-    target: Target | None
-    auto_publish_time: time | None
-    question_count: int
-    vocabulary_count: int
-    grammar_count: int
-
-
-@dataclass(frozen=True, slots=True)
 class Settings:
     telegram_bot_token: str
     admin_ids: frozenset[int]
@@ -47,11 +37,11 @@ class Settings:
     scheduler_interval_seconds: int
     max_delivery_attempts: int
     reminder_options_minutes: tuple[int, ...]
-    ai_topics: AiTopicSettings
     backend_url: str | None
     backend_service_token: str | None
     miniapp_url: str | None = None
     background_workers_enabled: bool = True
+    local_miniapp_url: str | None = None
 
 
 def _required(name: str) -> str:
@@ -96,7 +86,11 @@ def _load_targets(path: Path) -> tuple[Target, ...]:
 
 def load_settings() -> Settings:
     miniapp_url = os.getenv("MINIAPP_URL", "").strip().rstrip("/") or None
-    if miniapp_url:
+    local_miniapp_url = None
+    if miniapp_url == "http://localhost:5173" and os.getenv("APP_ENV") == "development":
+        # Telegram accepts HTTPS Web Apps. The desktop development link is copied instead.
+        local_miniapp_url, miniapp_url = miniapp_url, None
+    elif miniapp_url:
         parsed = urlsplit(miniapp_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("MINIAPP_URL должен быть HTTPS URL без query, fragment и учётных данных")
@@ -135,38 +129,12 @@ def load_settings() -> Settings:
         raise ValueError("REMINDER_OPTIONS_MINUTES должен содержать положительные числа")
 
     targets = _load_targets(targets_path)
-    target_key = os.getenv("AI_TOPIC_TARGET_KEY", "").strip()
-    ai_target = next((target for target in targets if target.key == target_key), None)
-    if target_key and ai_target is None:
-        raise ValueError(
-            f"AI_TOPIC_TARGET_KEY ссылается на неизвестную цель: {target_key}"
-        )
-    auto_publish_raw = os.getenv("AI_TOPIC_AUTO_PUBLISH_TIME", "").strip()
-    try:
-        auto_publish_time = (
-            datetime.strptime(auto_publish_raw, "%H:%M").time()
-            if auto_publish_raw else None
-        )
-    except ValueError as exc:
-        raise ValueError(
-            "AI_TOPIC_AUTO_PUBLISH_TIME должен быть в формате ЧЧ:ММ"
-        ) from exc
-
     backend_url = os.getenv("BACKEND_URL", "").strip().rstrip("/") or None
     backend_service_token = os.getenv("BOT_SERVICE_TOKEN", "").strip() or None
     if bool(backend_url) != bool(backend_service_token):
         raise ValueError(
             "BACKEND_URL и BOT_SERVICE_TOKEN должны быть заданы вместе"
         )
-
-    def bounded_int(name: str, default: int, upper: int) -> int:
-        try:
-            value = int(os.getenv(name, str(default)))
-        except ValueError as exc:
-            raise ValueError(f"{name} должен быть целым числом") from exc
-        if not 1 <= value <= upper:
-            raise ValueError(f"{name} должен быть от 1 до {upper}")
-        return value
 
     return Settings(
         telegram_bot_token=_required("TELEGRAM_BOT_TOKEN"),
@@ -178,15 +146,9 @@ def load_settings() -> Settings:
         scheduler_interval_seconds=max(1, int(os.getenv("SCHEDULER_INTERVAL_SECONDS", "5"))),
         max_delivery_attempts=max(1, int(os.getenv("MAX_DELIVERY_ATTEMPTS", "5"))),
         reminder_options_minutes=reminder_options,
-        ai_topics=AiTopicSettings(
-            target=ai_target,
-            auto_publish_time=auto_publish_time,
-            question_count=bounded_int("AI_TOPIC_QUESTION_COUNT", 5, 8),
-            vocabulary_count=bounded_int("AI_TOPIC_VOCABULARY_COUNT", 10, 20),
-            grammar_count=bounded_int("AI_TOPIC_GRAMMAR_COUNT", 3, 8),
-        ),
         backend_url=backend_url,
         backend_service_token=backend_service_token,
         miniapp_url=miniapp_url,
+        local_miniapp_url=local_miniapp_url,
         background_workers_enabled=os.getenv("BOT_BACKGROUND_WORKERS_ENABLED", "true").lower() == "true",
     )

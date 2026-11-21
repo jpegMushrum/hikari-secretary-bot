@@ -9,7 +9,6 @@ from app.access import AdminAccess
 from app.handlers.registrations import RegistrationHandlers
 from app.contracts import Page
 from app.keyboards import (
-    admin_statistics_keyboard,
     feedback_offer_keyboard,
     participants_keyboard,
     profile_keyboard,
@@ -17,10 +16,7 @@ from app.keyboards import (
 )
 from app.presentation import (
     admin_events_rich_message,
-    feedbacks_rich_message,
-    feedback_detail_text,
     participant_status_label,
-    people_statistics_rich_message,
     participants_rich_message,
     reminder_offset_label,
     telegram_profile_label,
@@ -96,8 +92,9 @@ class AccessAndPresentationTests(unittest.TestCase):
 
     def test_participant_table_uses_rich_message_table_block(self) -> None:
         message = participants_rich_message(
-            7,
             "Осенний вечер японского языка",
+            15,
+            12,
             [{
                 "full_name": "Анна Петрова",
                 "telegram_username": None,
@@ -115,10 +112,11 @@ class AccessAndPresentationTests(unittest.TestCase):
             ZoneInfo("Europe/Moscow"),
         )
 
-        table = message.blocks[1]
+        table = message.blocks[2]
+        self.assertEqual(message.blocks[1].text, "Количество регистраций: 15\nКоличество человек, которые придут: 12")
         self.assertEqual(
             message.blocks[0].text,
-            "Участники мероприятия #7: «Осенний вечер японского языка»",
+            "Участники мероприятия «Осенний вечер японского языка»",
         )
         self.assertEqual(table.type, "table")
         self.assertEqual(table.cells[0][0].text, "ФИО")
@@ -146,7 +144,7 @@ class AccessAndPresentationTests(unittest.TestCase):
             callbacks,
         )
 
-    def test_admin_event_tables_show_active_and_past_events(self) -> None:
+    def test_admin_event_table_shows_upcoming_meetings(self) -> None:
         event = {
             "post_id": 7,
             "title": "Осенний вечер японского языка",
@@ -155,24 +153,18 @@ class AccessAndPresentationTests(unittest.TestCase):
             "ends_at": "2026-10-15T16:00:00+00:00",
             "registrations": 12,
         }
-        active = admin_events_rich_message(
-            [event], False, 0, 1, ZoneInfo("Europe/Moscow")
-        )
-        past = admin_events_rich_message(
-            [event], True, 1, 3, ZoneInfo("Europe/Moscow")
-        )
+        active = admin_events_rich_message([event], ZoneInfo("Europe/Moscow"))
 
         table = active.blocks[1]
-        self.assertEqual(active.blocks[0].text, "Активные мероприятия")
+        self.assertEqual(active.blocks[0].text, "Ближайшие мероприятия")
         self.assertEqual(table.type, "table")
-        self.assertEqual(table.cells[0][0].text, "#")
+        self.assertEqual(table.cells[0][0].text, "№")
+        self.assertEqual(table.cells[0][4].text, "Придут человек")
         self.assertEqual(table.cells[1][0].text, "7")
         self.assertEqual(table.cells[1][1].text, "Осенний вечер японского языка")
         self.assertEqual(table.cells[1][2].text, "15.10.2026 17:00")
         self.assertEqual(table.cells[1][3].text, "15.10.2026 19:00")
         self.assertEqual(table.cells[1][4].text, "12")
-        self.assertEqual(past.blocks[0].text, "Прошедшие мероприятия")
-        self.assertEqual(past.blocks[1].caption, "Страница 2/3")
 
     def test_participant_statuses_are_human_readable(self) -> None:
         self.assertEqual(
@@ -221,129 +213,10 @@ class AccessAndPresentationTests(unittest.TestCase):
             user_buttons["💬 Оставить обратную связь"], "feedback_manual"
         )
 
-    def test_feedback_table_shows_author_event_and_manual_marker(self) -> None:
-        message = feedbacks_rich_message(
-            [
-                {
-                    "id": 2,
-                    "user_id": 200,
-                    "post_id": 7,
-                    "title": "Осенний вечер",
-                    "post_text": "Описание",
-                    "full_name": "Анна Петрова",
-                    "telegram_username": "anna",
-                    "telegram_first_name": "Анна",
-                    "telegram_last_name": "Петрова",
-                    "created_at": "2026-10-15T14:00:00+00:00",
-                    "feedback_text": "Очень понравилось!",
-                },
-                {
-                    "id": 1,
-                    "user_id": 201,
-                    "post_id": None,
-                    "title": None,
-                    "post_text": None,
-                    "full_name": "Иван Иванов",
-                    "telegram_username": None,
-                    "telegram_first_name": "Иван",
-                    "telegram_last_name": "Иванов",
-                    "created_at": "2026-10-15T13:00:00+00:00",
-                    "feedback_text": "Общий отзыв",
-                },
-            ],
-            0,
-            1,
-            ZoneInfo("Europe/Moscow"),
-        )
-
-        table = message.blocks[1]
-        self.assertEqual(message.blocks[0].text, "Отзывы")
-        self.assertEqual(table.type, "table")
-        self.assertEqual(table.cells[0][0].text, "Автор")
-        self.assertEqual(table.cells[1][0].text, "Анна Петрова (@anna)")
-        self.assertEqual(table.cells[1][1].text, "Мероприятие #7: «Осенний вечер»")
-        self.assertEqual(table.cells[1][2].text, "15.10.2026 17:00")
-        self.assertEqual(table.cells[2][1].text, "Общий отзыв (мероприятие не указано)")
-
-    def test_feedback_detail_is_safely_html_formatted(self) -> None:
-        text = feedback_detail_text(
-            {
-                "id": 2,
-                "user_id": 200,
-                "post_id": 5,
-                "title": "test <3",
-                "post_text": "Описание",
-                "full_name": "Тестик",
-                "telegram_username": "NonStopDol",
-                "telegram_first_name": "Тестик",
-                "telegram_last_name": None,
-                "created_at": "2026-10-16T09:56:00+00:00",
-                "feedback_text": "Тест <тест>&",
-            },
-            ZoneInfo("Europe/Moscow"),
-        )
-
-        self.assertEqual(
-            text,
-            "<b>💬 Отзыв #2</b>\n\n"
-            "<b>Автор:</b> Тестик (@NonStopDol)\n"
-            "<b>Время:</b> 16.10.2026 12:56\n"
-            "<b>Мероприятие #5:</b> «test &lt;3»\n\n"
-            "<i>Тест &lt;тест&gt;&amp;</i>",
-        )
-
-    def test_people_statistics_uses_rich_message_table_and_sort_controls(self) -> None:
-        message = people_statistics_rich_message(
-            [{
-                "user_id": 200,
-                "full_name": "Анна Петрова",
-                "telegram_username": "anna",
-                "telegram_first_name": "Анна",
-                "telegram_last_name": "Петрова",
-                "is_russian_citizen": 1,
-                "is_itmo_student": 0,
-                "visits": 3,
-                "feedback_count": 2,
-                "last_visited_at": "2026-10-15T14:00:00+00:00",
-            }],
-            0,
-            1,
-            "visits",
-            ZoneInfo("Europe/Moscow"),
-        )
-
-        table = message.blocks[1]
-        self.assertEqual(message.blocks[0].text, "Статистика людей")
-        self.assertEqual(table.type, "table")
-        self.assertEqual(table.cells[0][4].text, "Посещ.")
-        self.assertEqual(table.cells[1][1].text, "@anna")
-        self.assertEqual(table.cells[1][2].text, "✅")
-        self.assertEqual(table.cells[1][3].text, "❌")
-        self.assertEqual(table.cells[1][4].text, "3")
-        self.assertEqual(table.cells[1][5].text, "2")
-        self.assertEqual(table.cells[1][6].text, "15.10.2026 17:00")
-
-        callbacks = {
-            button.callback_data
-            for row in admin_statistics_keyboard("visits", 0, 2).inline_keyboard
-            for button in row
-        }
-        self.assertEqual(
-            {
-                "admin_statistics:name:0",
-                "admin_statistics:visits:0",
-                "admin_statistics:last_visit:0",
-                "admin_statistics:visits:1",
-                "admin_home",
-                "noop",
-            },
-            callbacks,
-        )
-
     def test_participant_table_is_sent_only_after_admin_guard(self) -> None:
         context = SimpleNamespace(
             settings=SimpleNamespace(timezone=ZoneInfo("Europe/Moscow")),
-            db=SimpleNamespace(event_registrations_page=AsyncMock(return_value=Page([{
+            db=SimpleNamespace(event_for_registration=AsyncMock(return_value={"title": "Осенний вечер японского языка", "registrations": 1}), event_registrations_page=AsyncMock(return_value=Page([{
                 "full_name": "Анна Петрова",
                 "title": "Осенний вечер японского языка",
                 "text": "Описание мероприятия",
@@ -372,7 +245,7 @@ class AccessAndPresentationTests(unittest.TestCase):
         context.db.event_registrations_page.assert_awaited_once_with(7, 0, sort_by="name")
         context.bot.send_rich_message.assert_awaited_once()
         self.assertEqual(
-            context.bot.send_rich_message.await_args.args[1].blocks[1].type,
+            context.bot.send_rich_message.await_args.args[1].blocks[2].type,
             "table",
         )
         callback.answer.assert_awaited_once()
@@ -405,47 +278,14 @@ class AccessAndPresentationTests(unittest.TestCase):
         rich_message = context.bot.send_rich_message.await_args.args[1]
         self.assertEqual(rich_message.blocks[1].type, "table")
         self.assertEqual(
-            rich_message.blocks[0].text, "Активные мероприятия"
+            rich_message.blocks[0].text, "Ближайшие мероприятия"
         )
-        callback.answer.assert_awaited_once()
-
-    def test_past_event_page_replaces_previous_rich_table(self) -> None:
-        event = {
-            "post_id": 7,
-            "title": "Осенний вечер японского языка",
-            "text": "Описание мероприятия",
-            "starts_at": "2026-10-15T14:00:00+00:00",
-            "ends_at": "2026-10-15T16:00:00+00:00",
-            "registrations": 12,
-        }
-        context = SimpleNamespace(
-            settings=SimpleNamespace(timezone=ZoneInfo("Europe/Moscow")),
-            db=SimpleNamespace(
-                admin_events_page=AsyncMock(return_value=Page([event], 1, 5, 6)),
-            ),
-            bot=SimpleNamespace(
-                send_rich_message=AsyncMock(), delete_message=AsyncMock(),
-            ),
-        )
-        access = SimpleNamespace(guard_callback=AsyncMock(return_value=True))
-        handlers = RegistrationHandlers(context, access)
-        callback = SimpleNamespace(
-            data="admin_events_page:past:1",
-            message=SimpleNamespace(chat=SimpleNamespace(id=1), message_id=24),
-            answer=AsyncMock(),
-        )
-
-        asyncio.run(handlers.paginate_admin_events(callback))
-
-        context.db.admin_events_page.assert_awaited_once_with(True, 1)
-        context.bot.send_rich_message.assert_awaited_once()
-        context.bot.delete_message.assert_awaited_once_with(1, 24)
         callback.answer.assert_awaited_once()
 
     def test_participant_sort_replaces_previous_rich_table(self) -> None:
         context = SimpleNamespace(
             settings=SimpleNamespace(timezone=ZoneInfo("Europe/Moscow")),
-            db=SimpleNamespace(event_registrations_page=AsyncMock(return_value=Page([{
+            db=SimpleNamespace(event_for_registration=AsyncMock(return_value={"title": "Осенний вечер японского языка", "registrations": 1}), event_registrations_page=AsyncMock(return_value=Page([{
                 "full_name": "Анна Петрова",
                 "title": "Осенний вечер японского языка",
                 "text": "Описание мероприятия",
@@ -515,99 +355,6 @@ class AccessAndPresentationTests(unittest.TestCase):
         self.assertEqual(confirmation.args[0], "Спасибо! Посещение отмечено.")
         self.assertIsNone(confirmation.kwargs["reply_markup"])
         callback.message.answer.assert_not_awaited()
-
-    def test_statistics_table_is_sent_only_after_admin_guard(self) -> None:
-        context = SimpleNamespace(
-            settings=SimpleNamespace(timezone=ZoneInfo("Europe/Moscow")),
-            db=SimpleNamespace(people_statistics_page=AsyncMock(return_value=Page([{
-                "user_id": 200,
-                "full_name": "Анна Петрова",
-                "telegram_username": "anna",
-                "telegram_first_name": "Анна",
-                "telegram_last_name": "Петрова",
-                "is_russian_citizen": 1,
-                "is_itmo_student": 0,
-                "visits": 3,
-                "feedback_count": 2,
-                "last_visited_at": None,
-            }], 0, 10, 1))),
-            bot=SimpleNamespace(send_rich_message=AsyncMock()),
-        )
-        access = SimpleNamespace(guard_callback=AsyncMock(return_value=True))
-        handlers = RegistrationHandlers(context, access)
-        callback = SimpleNamespace(
-            data="admin_statistics",
-            message=SimpleNamespace(chat=SimpleNamespace(id=1, type="private")),
-            answer=AsyncMock(),
-        )
-
-        asyncio.run(handlers.show_admin_statistics(callback))
-
-        context.db.people_statistics_page.assert_awaited_once_with("name", 0)
-        context.bot.send_rich_message.assert_awaited_once()
-        self.assertEqual(
-            context.bot.send_rich_message.await_args.args[1].blocks[1].type,
-            "table",
-        )
-        callback.answer.assert_awaited_once()
-
-    def test_statistics_sort_replaces_previous_rich_table(self) -> None:
-        context = SimpleNamespace(
-            settings=SimpleNamespace(timezone=ZoneInfo("Europe/Moscow")),
-            db=SimpleNamespace(people_statistics_page=AsyncMock(return_value=Page([], 0, 10, 0))),
-            bot=SimpleNamespace(
-                send_rich_message=AsyncMock(), delete_message=AsyncMock(),
-            ),
-        )
-        access = SimpleNamespace(guard_callback=AsyncMock(return_value=True))
-        handlers = RegistrationHandlers(context, access)
-        callback = SimpleNamespace(
-            data="admin_statistics:visits:0",
-            message=SimpleNamespace(chat=SimpleNamespace(id=1), message_id=23),
-            answer=AsyncMock(),
-        )
-
-        asyncio.run(handlers.paginate_admin_statistics(callback))
-
-        context.db.people_statistics_page.assert_awaited_once_with("visits", 0)
-        context.bot.send_rich_message.assert_awaited_once()
-        context.bot.delete_message.assert_awaited_once_with(1, 23)
-        callback.answer.assert_awaited_once()
-
-    def test_feedback_table_is_sent_only_after_admin_guard(self) -> None:
-        context = SimpleNamespace(
-            settings=SimpleNamespace(timezone=ZoneInfo("Europe/Moscow")),
-            db=SimpleNamespace(feedback_entries_page=AsyncMock(return_value=Page([{
-                "id": 4,
-                "user_id": 200,
-                "post_id": None,
-                "title": None,
-                "post_text": None,
-                "full_name": "Анна Петрова",
-                "telegram_username": "anna",
-                "telegram_first_name": "Анна",
-                "telegram_last_name": "Петрова",
-                "created_at": "2026-10-15T14:00:00+00:00",
-                "feedback_text": "Очень понравилось!",
-            }], 0, 5, 1))),
-            bot=SimpleNamespace(send_rich_message=AsyncMock()),
-        )
-        access = SimpleNamespace(guard_callback=AsyncMock(return_value=True))
-        handlers = RegistrationHandlers(context, access)
-        callback = SimpleNamespace(
-            message=SimpleNamespace(chat=SimpleNamespace(id=1, type="private")),
-            answer=AsyncMock(),
-        )
-
-        asyncio.run(handlers.show_admin_feedback(callback))
-
-        context.db.feedback_entries_page.assert_awaited_once_with(0)
-        context.bot.send_rich_message.assert_awaited_once()
-        self.assertEqual(
-            context.bot.send_rich_message.await_args.args[1].blocks[1].type,
-            "table",
-        )
-        callback.answer.assert_awaited_once()
 
     def test_feedback_offer_starts_event_feedback_flow(self) -> None:
         db = SimpleNamespace(begin_feedback_flow=AsyncMock(return_value=True))

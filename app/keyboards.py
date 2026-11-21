@@ -39,27 +39,10 @@ def draft_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def queue_cancel_keyboard(post_id: int, ai_generated: bool = False) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    if ai_generated:
-        rows.extend([
-            [InlineKeyboardButton(
-                text="👁 Предпросмотр", callback_data=f"ai_queue_preview:{post_id}"
-            )],
-            [
-                InlineKeyboardButton(
-                    text="✏️ Исправить", callback_data=f"ai_queue_revise:{post_id}"
-                ),
-                InlineKeyboardButton(
-                    text="🔄 Перегенерировать",
-                    callback_data=f"ai_queue_regenerate:{post_id}",
-                ),
-            ],
-        ])
-    rows.append([InlineKeyboardButton(
+def queue_cancel_keyboard(post_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="Отменить публикацию", callback_data=f"cancel:{post_id}"
-    )])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    )]])
 
 
 def binary_registration_keyboard(post_id: int, field: str) -> InlineKeyboardMarkup:
@@ -104,103 +87,25 @@ def user_menu_keyboard(show_admin_return: bool = False) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def admin_menu_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def admin_menu_keyboard(settings: Settings, publication_limit_reached: bool) -> InlineKeyboardMarkup:
+    rows = [
         [InlineKeyboardButton(
-            text="📅 Мероприятия и публикации", callback_data="admin_events_menu"
+            text="Превышен лимит" if publication_limit_reached else "✍️ Создать публикацию",
+            callback_data="admin_new_post",
         )],
-        [InlineKeyboardButton(text="🤖 ИИ", callback_data="admin_ai_menu")],
-        [InlineKeyboardButton(text="💬 Отзывы", callback_data="admin_feedback")],
-        [InlineKeyboardButton(
-            text="👥 Статистика людей", callback_data="admin_statistics"
-        )],
-        [InlineKeyboardButton(
-            text="👤 Интерфейс пользователя", callback_data="show_user_interface"
-        )],
-        [InlineKeyboardButton(text="ℹ️ Помощь", callback_data="admin_help")],
-    ])
-
-
-def admin_events_menu_keyboard(
-    publication_limit_reached: bool = False,
-) -> InlineKeyboardMarkup:
-    publication_text = (
-        "Превышен лимит"
-        if publication_limit_reached
-        else "✍️ Создать публикацию"
-    )
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text=publication_text, callback_data="admin_new_post"
-        )],
-        [
-            InlineKeyboardButton(text="🕒 Очередь", callback_data="admin_queue"),
-            InlineKeyboardButton(
-                text="👥 Мероприятия", callback_data="admin_registrations"
-            ),
-        ],
-        [InlineKeyboardButton(text="← Панель администратора", callback_data="admin_home")],
-    ])
-
-
-def admin_ai_menu_keyboard(
-    configured: bool,
-    selected_level: str = "N3",
-    has_comment: bool = False,
-) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    if configured:
+        [InlineKeyboardButton(text="📅 Ближайшие мероприятия", callback_data="admin_registrations")],
+        [InlineKeyboardButton(text="🕒 Очередь публикаций", callback_data="admin_queue")],
+        [InlineKeyboardButton(text="👤 Меню участника", callback_data="show_user_interface")],
+    ]
+    if url := settings.miniapp_url:
         rows.append([InlineKeyboardButton(
-            text="✨ Сгенерировать тему", callback_data="ai_generate"
+            text="Панель клуба", web_app=WebAppInfo(url=f"{url}/admin/events")
         )])
-        rows.append([
-            InlineKeyboardButton(
-                text=f"{'✓ ' if level == selected_level else ''}{level}",
-                callback_data=f"ai_level:{level}",
-            )
-            for level in ("N5", "N4", "N3", "N2", "N1")
-        ])
+    elif url := settings.local_miniapp_url:
         rows.append([InlineKeyboardButton(
-            text="✏️ Изменить комментарий" if has_comment else "✏️ Добавить комментарий",
-            callback_data="ai_comment_request",
+            text="Скопировать ссылку на панель", copy_text={"text": f"{url}/admin/events"}
         )])
-        if has_comment:
-            rows.append([InlineKeyboardButton(
-                text="🗑 Убрать комментарий", callback_data="ai_comment_clear"
-            )])
-    rows.append([InlineKeyboardButton(
-        text="← Панель администратора", callback_data="admin_home"
-    )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def ai_topic_preview_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="🚀 Опубликовать", callback_data="ai_publish"
-        )],
-        [InlineKeyboardButton(
-            text="🔄 Перегенерировать", callback_data="ai_regenerate"
-        )],
-        [InlineKeyboardButton(text="✖ Отменить", callback_data="ai_cancel")],
-    ])
-
-
-def ai_comment_cancel_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(
-            text="✖ Отменить", callback_data="ai_comment_cancel"
-        )
-    ]])
-
-
-def ai_revision_cancel_keyboard(post_id: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(
-            text="✖ Отменить исправление",
-            callback_data=f"ai_queue_revision_cancel:{post_id}",
-        )
-    ]])
 
 
 def _navigation_row(prefix: str, page: int, pages: int) -> list[InlineKeyboardButton]:
@@ -223,10 +128,13 @@ def user_events_keyboard(
     rows = []
     for event in events:
         label, action = ("Управление записью", "manage") if event["registered"] else ("Записаться", "register_event")
-        rows.append([InlineKeyboardButton(
+        row = [InlineKeyboardButton(
             text=f"{label} · {event_title(event)[:38]}",
             callback_data=f"{action}:{event['post_id']}",
-        )])
+        )]
+        if url := event.get("announcement_url"):
+            row.append(InlineKeyboardButton(text="Анонс", url=url))
+        rows.append(row)
     if pages > 1:
         rows.append(_navigation_row("my_events_page", page, pages))
     rows.append([InlineKeyboardButton(text="← Главное меню", callback_data="user_home")])
@@ -237,29 +145,12 @@ def user_events_keyboard(
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def admin_events_page_keyboard(
-    events: list[dict], page: int, pages: int, past: bool
-) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for index, event in enumerate(events, 1):
-        row = [InlineKeyboardButton(
-            text=f"Участники · #{event['post_id']}",
-            callback_data=f"participants:{event['post_id']}",
-        )]
-        if not past:
-            row.append(InlineKeyboardButton(
-                text="Отменить", callback_data=f"cancel_event:{event['post_id']}"
-            ))
-        rows.append(row)
-    if past:
-        rows.append(_navigation_row("admin_events_page:past", page, pages))
-    rows.append([InlineKeyboardButton(
-        text="Активные мероприятия" if past else "Прошедшие мероприятия",
-        callback_data="admin_events_page:active:0" if past else "admin_events_page:past:0",
-    )])
-    rows.append([InlineKeyboardButton(
-        text="← Мероприятия и публикации", callback_data="admin_events_menu"
-    )])
+def admin_events_keyboard(events: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[
+        InlineKeyboardButton(text=f"Участники · №{event['post_id']}", callback_data=f"participants:{event['post_id']}"),
+        InlineKeyboardButton(text="Отменить", callback_data=f"cancel_event:{event['post_id']}"),
+    ] for event in events]
+    rows.append([InlineKeyboardButton(text="← Панель администратора", callback_data="admin_home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -355,60 +246,6 @@ def feedback_skip_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
         text="Пропустить", callback_data="feedback_skip"
     )]])
-
-
-def admin_feedbacks_keyboard(
-    feedback_entries: list[dict], page: int, pages: int
-) -> InlineKeyboardMarkup:
-    rows: list[list[InlineKeyboardButton]] = []
-    for entry in feedback_entries:
-        author = (
-            entry.get("full_name")
-            or entry.get("telegram_username")
-            or f"Пользователь {entry['user_id']}"
-        )
-        rows.append([InlineKeyboardButton(
-            text=f"Отзыв #{entry['id']} · {author[:42]}",
-            callback_data=f"admin_feedback_item:{entry['id']}:{page}",
-        )])
-    rows.append(_navigation_row("admin_feedback_page", page, pages))
-    rows.append([InlineKeyboardButton(
-        text="← Панель администратора", callback_data="admin_home"
-    )])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
-def admin_feedback_detail_keyboard(feedback_id: int, page: int) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text="← К отзывам", callback_data=f"admin_feedback_page:{page}"
-        )],
-        [InlineKeyboardButton(
-            text="← Панель администратора", callback_data="admin_home"
-        )],
-    ])
-
-
-def admin_statistics_keyboard(
-    sort_by: str, page: int, pages: int
-) -> InlineKeyboardMarkup:
-    sort_options = (
-        ("name", "ФИО"),
-        ("visits", "Посещения"),
-        ("last_visit", "Последний визит"),
-    )
-    rows = [[
-        InlineKeyboardButton(
-            text=f"{'✓ ' if key == sort_by else ''}{label}",
-            callback_data=f"admin_statistics:{key}:0",
-        )
-        for key, label in sort_options
-    ]]
-    rows.append(_navigation_row(f"admin_statistics:{sort_by}", page, pages))
-    rows.append([InlineKeyboardButton(
-        text="← Панель администратора", callback_data="admin_home"
-    )])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def confirm_event_cancellation_keyboard(post_id: int) -> InlineKeyboardMarkup:

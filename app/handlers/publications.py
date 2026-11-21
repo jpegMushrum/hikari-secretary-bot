@@ -6,8 +6,16 @@ import uuid
 from datetime import datetime, timezone
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import (
+    CallbackQuery,
+    CopyTextButton,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+    WebAppInfo,
+)
 
 from ..access import AdminAccess
 from ..contracts import CapacityLimitReached
@@ -15,13 +23,13 @@ from ..formatting import (
     entities_to_json,
     format_local,
     parse_schedule,
-    rich_message_from_json,
     rich_message_preview,
     rich_message_to_json,
     rich_photos,
 )
 from ..keyboards import draft_keyboard, queue_cancel_keyboard
 from ..presentation import remove_media
+from ..publishers import send_publication_content
 from ..runtime import AlbumBuffer, AppContext, EventSetup
 from ..services.publications import PublicationService
 
@@ -40,10 +48,12 @@ class PublicationHandlers:
         self.service = service or PublicationService(
             context.db, context.settings.targets
         )
+        self._opening_drafts: set[tuple[int, int]] = set()
 
     def register(self, router: Router) -> None:
         router.message.register(self.queue, Command("queue"))
         router.callback_query.register(self.queue_button, F.data == "admin_queue")
+        router.callback_query.register(self.continue_in_chat, F.data.startswith("draft_chat:"))
         router.callback_query.register(self.toggle_target, F.data.startswith("target:"))
         router.callback_query.register(self.toggle_event, F.data.startswith("event:"))
         router.callback_query.register(self.publish_now, F.data.startswith("now:"))
@@ -72,9 +82,7 @@ class PublicationHandlers:
                 f"Время: {format_local(row['scheduled_at'], self.context.settings.timezone)} "
                 f"({self.context.settings.timezone_name})\n"
                 f"Цели: {row['targets']}",
-                reply_markup=queue_cancel_keyboard(
-                    row["id"], row["source"] == "ai_daily_topic"
-                ),
+                reply_markup=queue_cancel_keyboard(row["id"]),
             )
 
     async def content(self, message: Message) -> None:
@@ -249,12 +257,83 @@ class PublicationHandlers:
             post_id, lead.from_user.id, len(text), len(media_paths),
             [item.get("type") for item in entities], rich_message is not None,
         )
-        await self.show_draft(lead.chat.id, post_id)
+        text, markup = self.draft_choice(post_id)
+        await self.context.bot.send_message(lead.chat.id, text, reply_markup=markup)
 
-    async def show_draft(self, chat_id: int, post_id: int, edit: Message | None = None) -> None:
+    def draft_choice(self, post_id: int) -> tuple[str, InlineKeyboardMarkup]:
+        path = f"/admin/publications/{post_id}"
+        rows = []
+        text = f"Черновик #{post_id} сохранён."
+        if url := getattr(self.context.settings, "miniapp_url", None):
+            text += " Где продолжить?"
+            rows.append([InlineKeyboardButton(
+                text="Открыть черновик в miniapp", web_app=WebAppInfo(url=url + path),
+            )])
+        elif local_url := getattr(self.context.settings, "local_miniapp_url", None):
+            text += " Ссылку на локальную панель можно открыть на компьютере со стендом."
+            rows.append([InlineKeyboardButton(
+                text="Скопировать ссылку на черновик", copy_text=CopyTextButton(text=local_url + path),
+            )])
+        rows.append([InlineKeyboardButton(text="Остаться в чате", callback_data=f"draft_chat:{post_id}")])
+        return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+    async def continue_in_chat(self, callback: CallbackQuery) -> None:
+        if not await self.access.guard_callback(callback):
+            return
+        message = callback.message
+        key = (message.chat.id, message.message_id)
+        if key in self._opening_drafts:
+            await callback.answer()
+            return
+        self._opening_drafts.add(key)
+        try:
+            await self._open_draft(callback, int(callback.data.split(":")[1]))
+        finally:
+            self._opening_drafts.discard(key)
+
+    async def _open_draft(self, callback: CallbackQuery, post_id: int) -> None:
         post = await self.context.db.post(post_id)
+        if not post or post["status"] != "draft":
+            await callback.answer("Черновик уже закрыт", show_alert=True)
+            return
+        message = callback.message
+        await callback.answer()
+        settings_text, settings_markup = await self._draft_controls(post_id, post)
+        _, choice_markup = self.draft_choice(post_id)
+        try:
+            await message.edit_text(
+                f"Черновик #{post_id}. Если предпросмотр не появился, нажмите «Остаться в чате» ещё раз.",
+                reply_markup=choice_markup,
+            )
+        except TelegramBadRequest as error:
+            if "message to edit not found" in error.message:
+                return
+            if "message is not modified" not in error.message:
+                raise
+        try:
+            await send_publication_content(
+                self.context.bot, message.chat.id, text=post["text"], entities=post["entities"] or [],
+                rich_message=post["rich_message"], media_paths=post["media_paths"] or [],
+            )
+        except (TelegramBadRequest, TelegramNetworkError, OSError):
+            log.warning("Could not deliver preview for draft %s", post_id)
+            await message.edit_text(
+                "Предпросмотр недоступен.\n\n" + settings_text, reply_markup=settings_markup,
+            )
+            return
+        try:
+            await self.context.bot.send_message(message.chat.id, settings_text, reply_markup=settings_markup)
+        except Exception:
+            # The preview arrived; recover its controls on the existing message.
+            await message.edit_text(settings_text, reply_markup=settings_markup)
+            return
+        try:
+            await message.delete()
+        except TelegramBadRequest:
+            log.info("Could not remove handoff message for draft %s", post_id)
+
+    async def _draft_controls(self, post_id: int, post: dict) -> tuple[str, InlineKeyboardMarkup]:
         selected = {item["target_key"] for item in post["deliveries"]}
-        text_preview = post["text"][:500] or "[без текста]"
         if post["event"]:
             event_status = (
                 "включена\n"
@@ -264,21 +343,9 @@ class PublicationHandlers:
             )
         else:
             event_status = "выключена"
-        if post["rich_message"]:
-            body = (
-                f"Настройки поста #{post_id}\n\n"
-                "Формат: Rich Message\n"
-                f"Регистрация: {event_status}\n"
-                "Выберите цели публикации."
-            )
-        else:
-            body = (
-                f"Черновик #{post_id}\n\n{text_preview}\n\n"
-                f"Изображений: {len(post['media_paths'])}\n"
-                "Формат: обычный\n"
-                f"Регистрация: {event_status}\n"
-                "Выберите цели публикации."
-            )
+        body = f"Настройки поста #{post_id}\n\nРегистрация: {event_status}\nВыберите площадки для публикации."
+        if not post["event"]:
+            body += " Чтобы создать мероприятие, включите регистрацию."
         event_limit_reached = (
             not post["event"] and await self.context.db.active_events_limit_reached()
         )
@@ -289,13 +356,16 @@ class PublicationHandlers:
             bool(post["event"]),
             event_limit_reached,
         )
+        return body, markup
+
+    async def show_draft(self, chat_id: int, post_id: int, edit: Message | None = None) -> None:
+        post = await self.context.db.post(post_id)
+        if not post or post["status"] != "draft":
+            return
+        body, markup = await self._draft_controls(post_id, post)
         if edit:
             await edit.edit_text(body, reply_markup=markup)
         else:
-            if post["rich_message"]:
-                await self.context.bot.send_rich_message(
-                    chat_id, rich_message_from_json(post["rich_message"])
-                )
             await self.context.bot.send_message(chat_id, body, reply_markup=markup)
 
     async def toggle_target(self, callback: CallbackQuery) -> None:

@@ -50,6 +50,7 @@ class UserEventMenuTests(unittest.TestCase):
                     "registered": False,
                     "post_id": 7,
                     "title": "Японский разговорный клуб",
+                    "announcement_url": "https://t.me/club/42",
                     "text": "Японский разговорный клуб",
                     "starts_at": "2026-09-26T13:30:00+00:00",
                     "ends_at": "2026-09-26T15:30:00+00:00",
@@ -73,12 +74,16 @@ class UserEventMenuTests(unittest.TestCase):
         self.assertIn("Запись открыта", event_call.args[0])
         self.assertIn("Вы записаны", event_call.args[0])
         self.assertNotIn("Страница", event_call.args[0])
-        button = event_call.kwargs["reply_markup"].inline_keyboard[0][0]
+        rows = event_call.kwargs["reply_markup"].inline_keyboard
+        button, announcement = rows[0]
+        self.assertEqual((announcement.text, announcement.url), ("Анонс", "https://t.me/club/42"))
+        self.assertEqual(len(rows[1]), 1)
         self.assertEqual(button.callback_data, "register_event:7")
         callbacks = [
             button.callback_data
             for row in event_call.kwargs["reply_markup"].inline_keyboard
             for button in row
+            if button.callback_data
         ]
         self.assertNotIn("noop", callbacks)
         self.assertIn("manage:8", callbacks)

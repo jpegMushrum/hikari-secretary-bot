@@ -19,15 +19,12 @@ from .miniapp_menu import configure_personal_menus
 from .backend import BackendClient, BackendDatabase, BackendError
 from .config import Settings
 from .handlers.core import CoreHandlers
-from .handlers.ai_topics import AiTopicHandlers
 from .handlers.inbox import InboxHandlers
 from .handlers.publications import PublicationHandlers
 from .handlers.registrations import RegistrationHandlers
 from .logging_middleware import UpdateLoggingMiddleware
 from .runtime import AppContext
 from .services.publications import PublicationService
-from .services.daily_topics import DailyTopicService
-from .repositories.daily_topics import DailyTopicRepository
 from .workers.scheduler import SchedulerWorker
 from .workers.base import BackgroundWorker
 
@@ -51,25 +48,16 @@ class SecretaryBot:
 
         access = AdminAccess(self.context)
         publication_service = PublicationService(database, settings.targets)
-        topic_repository = DailyTopicRepository(database.client)
-        topic_service: DailyTopicService | None = None
-        if settings.ai_topics.target:
-            topic_service = DailyTopicService(database.client)
-        self.topic_service = topic_service
         registrations = RegistrationHandlers(self.context, access)
         publications = PublicationHandlers(
             self.context, access, publication_service
         )
         core = CoreHandlers(self.context, access, registrations)
-        ai_topics = AiTopicHandlers(
-            self.context, access, topic_service, topic_repository
-        )
-        inbox = InboxHandlers(registrations, publications, ai_topics)
+        inbox = InboxHandlers(registrations, publications)
 
         core.register(self.router)
         registrations.register(self.router)
         publications.register(self.router)
-        ai_topics.register(self.router)
         # The catch-all content handler must be registered after specific commands.
         inbox.register(self.router)
 
@@ -96,8 +84,6 @@ class SecretaryBot:
             self.settings.backend_url,
         )
         await self.db.initialize()
-        if self.topic_service:
-            await self.topic_service.refresh_capabilities()
         me = await self.bot.get_me()
         self.context.bot_username = me.username
         await self._configure_telegram_menu()
@@ -157,8 +143,6 @@ class SecretaryBot:
             BotCommand(command="start", description="Открыть панель администратора"),
             BotCommand(command="queue", description="Очередь публикаций"),
             BotCommand(command="registrations", description="Мероприятия и участники"),
-            BotCommand(command="feedback", description="Отзывы пользователей"),
-            BotCommand(command="statistics", description="Статистика людей"),
             BotCommand(command="events", description="Ближайшие мероприятия"),
             BotCommand(command="profile", description="Настройка профиля"),
             BotCommand(command="help", description="Помощь"),

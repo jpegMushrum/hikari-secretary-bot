@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from html import escape
 import logging
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -11,12 +10,6 @@ from aiogram.types import InputRichMessage, User
 from .formatting import format_local
 
 log = logging.getLogger(__name__)
-
-PERSON_STATISTICS_SORT_LABELS = {
-    "name": "ФИО",
-    "visits": "посещениям",
-    "last_visit": "последнему посещению",
-}
 
 PARTICIPANT_SORT_LABELS = {
     "name": "ФИО",
@@ -97,8 +90,9 @@ def _table_cell(text: str, *, header: bool = False) -> dict:
 
 
 def participants_rich_message(
-    post_id: int,
     title: str,
+    total: int,
+    coming: int,
     participants: list[dict],
     page: int,
     pages: int,
@@ -131,8 +125,12 @@ def participants_rich_message(
         "blocks": [
             {
                 "type": "heading",
-                "text": f"Участники мероприятия #{post_id}: «{title}»",
+                "text": f"Участники мероприятия «{title}»",
                 "size": 2,
+            },
+            {
+                "type": "paragraph",
+                "text": f"Количество регистраций: {total}\nКоличество человек, которые придут: {coming}",
             },
             {
                 "type": "table",
@@ -150,15 +148,14 @@ def participants_rich_message(
 
 
 def admin_events_rich_message(
-    events: list[dict], past: bool, page: int, pages: int, local_tz: ZoneInfo
+    events: list[dict], local_tz: ZoneInfo
 ) -> InputRichMessage:
-    heading = "Прошедшие мероприятия" if past else "Активные мероприятия"
     cells = [[
-        _table_cell("#", header=True),
+        _table_cell("№", header=True),
         _table_cell("Название", header=True),
         _table_cell("Начало", header=True),
         _table_cell("Конец", header=True),
-        _table_cell("Участн.", header=True),
+        _table_cell("Придут человек", header=True),
     ]]
     for event in events:
         cells.append([
@@ -168,135 +165,13 @@ def admin_events_rich_message(
             _table_cell(format_local(event["ends_at"], local_tz)),
             _table_cell(str(event["registrations"])),
         ])
-    caption = f"Страница {page + 1}/{pages}"
-    if not events:
-        caption += " · список пуст"
+    caption = "Ближайшие мероприятия" if events else "Список пуст"
     return InputRichMessage.model_validate({
         "blocks": [
-            {"type": "heading", "text": heading, "size": 2},
+            {"type": "heading", "text": "Ближайшие мероприятия", "size": 2},
             {
                 "type": "table",
                 "caption": caption,
-                "cells": cells,
-                "is_bordered": True,
-                "is_striped": True,
-                "is_compact": True,
-            },
-        ]
-    })
-
-
-def feedback_author_label(feedback: dict) -> str:
-    full_name = " ".join((feedback.get("full_name") or "").split())
-    if full_name:
-        return f"{full_name} ({telegram_profile_label(feedback)})"
-    telegram = telegram_profile_label(feedback)
-    if telegram != "имя профиля не указано":
-        return telegram
-    return f"Пользователь #{feedback['user_id']}"
-
-
-def feedback_event_label(feedback: dict) -> str:
-    if feedback.get("post_id") is None:
-        return "Общий отзыв (мероприятие не указано)"
-    return (
-        f"Мероприятие #{feedback['post_id']}: "
-        f"«{event_title({'title': feedback.get('title'), 'text': feedback.get('post_text')})}»"
-    )
-
-
-def feedbacks_rich_message(
-    feedback_entries: list[dict], page: int, pages: int, local_tz: ZoneInfo
-) -> InputRichMessage:
-    cells = [[
-        _table_cell("Автор", header=True),
-        _table_cell("Мероприятие", header=True),
-        _table_cell("Время", header=True),
-        _table_cell("Отзыв", header=True),
-    ]]
-    for feedback in feedback_entries:
-        cells.append([
-            _table_cell(_short_table_value(feedback_author_label(feedback), 40)),
-            _table_cell(_short_table_value(feedback_event_label(feedback), 56)),
-            _table_cell(format_local(feedback["created_at"], local_tz)),
-            _table_cell(_short_table_value(feedback["feedback_text"], 300)),
-        ])
-    caption = f"Страница {page + 1}/{pages}"
-    if not feedback_entries:
-        caption += " · отзывов пока нет"
-    return InputRichMessage.model_validate({
-        "blocks": [
-            {"type": "heading", "text": "Отзывы", "size": 2},
-            {
-                "type": "table",
-                "caption": caption,
-                "cells": cells,
-                "is_bordered": True,
-                "is_striped": True,
-                "is_compact": True,
-            },
-        ]
-    })
-
-
-def feedback_detail_text(feedback: dict, local_tz: ZoneInfo) -> str:
-    if feedback.get("post_id") is None:
-        event = "<b>Мероприятие:</b> не указано"
-    else:
-        title = event_title({
-            "title": feedback.get("title"),
-            "text": feedback.get("post_text"),
-        })
-        event = f"<b>Мероприятие #{feedback['post_id']}:</b> «{escape(title)}»"
-    return "\n".join((
-        f"<b>💬 Отзыв #{feedback['id']}</b>",
-        "",
-        f"<b>Автор:</b> {escape(feedback_author_label(feedback))}",
-        f"<b>Время:</b> {format_local(feedback['created_at'], local_tz)}",
-        event,
-        "",
-        f"<i>{escape(feedback['feedback_text'])}</i>",
-    ))
-
-
-def people_statistics_rich_message(
-    people: list[dict],
-    page: int,
-    pages: int,
-    sort_by: str,
-    local_tz: ZoneInfo,
-) -> InputRichMessage:
-    cells = [[
-        _table_cell("ФИО", header=True),
-        _table_cell("Telegram", header=True),
-        _table_cell("РФ", header=True),
-        _table_cell("ИТМО", header=True),
-        _table_cell("Посещ.", header=True),
-        _table_cell("Отзывы", header=True),
-        _table_cell("Последнее\nпосещение", header=True),
-    ]]
-    for person in people:
-        cells.append([
-            _table_cell(_short_table_value(person["full_name"], 28)),
-            _table_cell(_short_table_value(telegram_profile_label(person), 20)),
-            _table_cell(_yes_no_table_value(person["is_russian_citizen"])),
-            _table_cell(_yes_no_table_value(person["is_itmo_student"])),
-            _table_cell(str(person["visits"])),
-            _table_cell(str(person["feedback_count"])),
-            _table_cell(
-                format_local(person["last_visited_at"], local_tz)
-                if person["last_visited_at"] else "—"
-            ),
-        ])
-    return InputRichMessage.model_validate({
-        "blocks": [
-            {"type": "heading", "text": "Статистика людей", "size": 2},
-            {
-                "type": "table",
-                "caption": (
-                    f"Страница {page + 1}/{pages} · сортировка по "
-                    f"{PERSON_STATISTICS_SORT_LABELS[sort_by]}"
-                ),
                 "cells": cells,
                 "is_bordered": True,
                 "is_striped": True,

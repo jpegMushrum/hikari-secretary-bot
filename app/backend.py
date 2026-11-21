@@ -357,19 +357,11 @@ class BackendDatabase:
         )
         return bool(result.get("cancelled"))
 
-    async def admin_events(self, past: bool = False) -> list[dict]:
+    async def admin_events(self) -> list[dict]:
         result = await self.client.request(
-            "GET", "/internal/bot/v1/events", params={"past": str(past).lower(), "page_size": 100}
+            "GET", "/internal/bot/v1/events", params={"past": "false", "page_size": 100}
         )
         return result["items"]
-
-    async def admin_events_page(self, past: bool, page: int, page_size: int = 5) -> Page:
-        result = await self.client.request(
-            "GET",
-            "/internal/bot/v1/events",
-            params={"past": str(past).lower(), "page": page, "page_size": page_size},
-        )
-        return self._page(result)
 
     async def cancel_event(self, post_id: int) -> list[dict] | None:
         try:
@@ -419,45 +411,6 @@ class BackendDatabase:
             json={"telegram_user_id": user_id, "publication_id": post_id, "attended": attended},
         )
         return bool(result.get("recorded"))
-
-    async def feedback_entry(self, feedback_id: int) -> dict | None:
-        try:
-            return await self.client.request("GET", f"/internal/bot/v1/feedback/{feedback_id}")
-        except BackendError as error:
-            if error.status == 404:
-                return None
-            raise
-
-    async def feedback_entries_page(self, page: int, page_size: int = 5) -> Page:
-        result = await self.client.request(
-            "GET", "/internal/bot/v1/feedback", params={"page": page, "page_size": page_size}
-        )
-        return self._page(result)
-
-    async def people_statistics_page(self, sort_by: str, page: int, page_size: int = 10) -> Page:
-        result = await self.client.request(
-            "GET",
-            "/internal/bot/v1/statistics/people",
-            params={"sort": sort_by, "page": page, "page_size": page_size},
-        )
-        # Keep the bot's existing presentation contract while the backend API
-        # uses the canonical `last_visit_at` field name.
-        items: list[dict] = []
-        for person in result["items"]:
-            item = dict(person)
-            item["last_visited_at"] = item.get("last_visit_at")
-            if not item.get("full_name"):
-                item["full_name"] = (
-                    item.get("display_name")
-                    or f"Пользователь #{item.get('telegram_user_id', '—')}"
-                )
-            items.append(item)
-        return Page(
-            items=items,
-            page=int(result["page"]),
-            page_size=int(result["page_size"]),
-            total=int(result["total"]),
-        )
 
     async def begin_feedback_flow(self, user_id: int, post_id: int | None) -> bool:
         if post_id is not None:

@@ -22,8 +22,10 @@ docker compose -f docker-compose.bot-local.yml logs -f bot
 Miniapp доступен на [localhost:5173](http://localhost:5173).
 `BOT_BACKGROUND_WORKERS_ENABLED` в корневом `.env` управляет фоновой
 доставкой сообщений в заданные цели.
-Compose отключает открытие miniapp из Telegram. Для генерации тем ИИ
-задайте ключ DeepSeek и тестовую цель по [руководству по ИИ-материалам](ai-materials.md).
+Compose сам задаёт боту `APP_ENV=development` и
+`MINIAPP_URL=http://localhost:5173`. Из Telegram можно скопировать ссылку на
+панель или черновик и открыть её в локальном браузере. Для автоматической
+публикации тем ИИ задайте настройки по [руководству по ИИ-материалам](ai-materials.md).
 
 ## Production
 

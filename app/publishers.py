@@ -12,99 +12,77 @@ from .formatting import entities_from_json, rich_message_from_json
 log = logging.getLogger(__name__)
 
 
+async def send_publication_content(
+    bot: Bot,
+    chat_id: int | str,
+    *,
+    text: str,
+    entities: list[dict],
+    rich_message: dict | None,
+    media_paths: list[str],
+    message_thread_id: int | None = None,
+    registration_url: str | None = None,
+) -> str:
+    if rich_message:
+        message = await bot.send_rich_message(
+            chat_id, rich_message_from_json(rich_message, registration_url),
+            message_thread_id=message_thread_id,
+        )
+        return str(message.message_id)
+
+    if registration_url:
+        separator = "\n\n" if text else ""
+        text = f"{text}{separator}Регистрация: {registration_url}"
+    formatting = entities_from_json(entities) or None
+    if not media_paths:
+        message = await bot.send_message(
+            chat_id, text, entities=formatting, message_thread_id=message_thread_id,
+        )
+        return str(message.message_id)
+
+    if len(media_paths) == 1 and len(text) <= 1024:
+        message = await bot.send_photo(
+            chat_id, FSInputFile(media_paths[0]), caption=text or None,
+            caption_entities=formatting, message_thread_id=message_thread_id,
+        )
+        return str(message.message_id)
+
+    text_message_id = None
+    if text:
+        message = await bot.send_message(
+            chat_id, text, entities=formatting, message_thread_id=message_thread_id,
+        )
+        text_message_id = message.message_id
+    if len(media_paths) == 1:
+        message = await bot.send_photo(
+            chat_id, FSInputFile(media_paths[0]), message_thread_id=message_thread_id,
+        )
+        return str(text_message_id or message.message_id)
+    media = [InputMediaPhoto(media=FSInputFile(path)) for path in media_paths]
+    messages = await bot.send_media_group(chat_id, media, message_thread_id=message_thread_id)
+    return str(text_message_id or messages[0].message_id)
+
+
 class TelegramPublisher:
     def __init__(self, bot: Bot):
         self.bot = bot
 
     async def publish(self, delivery: Delivery, registration_url: str | None = None) -> str:
         chat_id: int | str = int(delivery.destination) if delivery.destination.lstrip("-").isdigit() else delivery.destination
-        entities = entities_from_json(delivery.entities)
-        paths = delivery.media_paths
-        last_id = 0
-        thread = delivery.message_thread_id
-        text = delivery.text
-        if registration_url and not delivery.rich_message:
-            separator = "\n\n" if text else ""
-            text = f"{text}{separator}Регистрация: {registration_url}"
         log.info(
             "Telegram publish started: delivery_id=%s post_id=%s target=%s destination=%s "
             "thread_id=%s text_len=%s media_count=%s entities=%s registration=%s",
-            delivery.id,
-            delivery.post_id,
-            delivery.target_key,
-            delivery.destination,
-            thread,
-            len(delivery.text),
-            len(paths),
-            [str(entity.type) for entity in entities],
-            registration_url is not None,
+            delivery.id, delivery.post_id, delivery.target_key, delivery.destination,
+            delivery.message_thread_id, len(delivery.text), len(delivery.media_paths),
+            [item.get("type") for item in delivery.entities], registration_url is not None,
         )
-        if delivery.rich_message:
-            rich_message = rich_message_from_json(
-                delivery.rich_message, registration_url
-            )
-            message = await self.bot.send_rich_message(
-                chat_id,
-                rich_message,
-                message_thread_id=thread,
-            )
-            log.info(
-                "Telegram publish completed: delivery_id=%s message_id=%s mode=rich_message",
-                delivery.id,
-                message.message_id,
-            )
-            return str(message.message_id)
-        if not paths:
-            message = await self.bot.send_message(
-                chat_id, text, entities=entities or None,
-                message_thread_id=thread,
-            )
-            log.info(
-                "Telegram publish completed: delivery_id=%s message_id=%s mode=text",
-                delivery.id,
-                message.message_id,
-            )
-            return str(message.message_id)
-
-        if len(paths) == 1:
-            if len(text) <= 1024:
-                message = await self.bot.send_photo(
-                    chat_id, FSInputFile(paths[0]), caption=text or None,
-                    caption_entities=entities or None, message_thread_id=thread,
-                )
-                log.info(
-                    "Telegram publish completed: delivery_id=%s message_id=%s mode=photo",
-                    delivery.id,
-                    message.message_id,
-                )
-                return str(message.message_id)
-            text_message = await self.bot.send_message(
-                chat_id, text, entities=entities or None,
-                message_thread_id=thread,
-            )
-            photo_message = await self.bot.send_photo(
-                chat_id, FSInputFile(paths[0]), message_thread_id=thread,
-            )
-            result_id = photo_message.message_id or text_message.message_id
-            log.info(
-                "Telegram publish completed: delivery_id=%s message_id=%s mode=text_and_photo",
-                delivery.id,
-                result_id,
-            )
-            return str(result_id)
-
-        if text:
-            message = await self.bot.send_message(
-                chat_id, text, entities=entities or None,
-                message_thread_id=thread,
-            )
-            last_id = message.message_id
-        media = [InputMediaPhoto(media=FSInputFile(path)) for path in paths]
-        messages = await self.bot.send_media_group(chat_id, media, message_thread_id=thread)
-        last_id = messages[-1].message_id if messages else last_id
+        external_id = await send_publication_content(
+            self.bot, chat_id, text=delivery.text, entities=delivery.entities,
+            rich_message=delivery.rich_message, media_paths=delivery.media_paths,
+            message_thread_id=delivery.message_thread_id, registration_url=registration_url,
+        )
         log.info(
-            "Telegram publish completed: delivery_id=%s message_id=%s mode=album",
-            delivery.id,
-            last_id,
+            "Telegram publish completed: delivery_id=%s message_id=%s",
+            delivery.id, external_id,
         )
-        return str(last_id)
+        return external_id

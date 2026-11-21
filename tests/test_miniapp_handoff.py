@@ -12,6 +12,17 @@ from aiogram.types import RichMessage
 
 
 class MiniappHandoffTests(unittest.TestCase):
+    def test_initial_choice_links_to_same_draft_or_copies_local_address(self):
+        settings = SimpleNamespace(local_miniapp_url="http://localhost:5173")
+        handler = PublicationHandlers(SimpleNamespace(settings=settings), None, object())
+        _, keyboard = handler.draft_choice(42)
+        first, chat = (row[0] for row in keyboard.inline_keyboard)
+        self.assertEqual(first.copy_text.text, "http://localhost:5173/admin/publications/42")
+        self.assertEqual(chat.callback_data, "draft_chat:42")
+        settings.miniapp_url = "https://club.example"
+        _, keyboard = handler.draft_choice(42)
+        self.assertEqual(keyboard.inline_keyboard[0][0].web_app.url, "https://club.example/admin/publications/42")
+
     def test_button_opens_exact_draft_and_keeps_fallback_callbacks(self):
         settings = SimpleNamespace(targets=(), miniapp_url="https://club.example")
         keyboard = draft_keyboard(42, set(), settings)
@@ -41,11 +52,19 @@ class MiniappHandoffTests(unittest.TestCase):
         rich=RichMessage.model_validate({"blocks":[{"type":"photo","photo":[{"file_id":"photo","file_unique_id":"unique","width":100,"height":100}]}]})
         message=SimpleNamespace(rich_message=rich,text=None,caption=None,entities=None,caption_entities=None,photo=[],from_user=SimpleNamespace(id=123),chat=SimpleNamespace(id=123))
         with tempfile.TemporaryDirectory() as directory:
-            context=SimpleNamespace(settings=SimpleNamespace(media_dir=Path(directory)),bot=SimpleNamespace(download=AsyncMock(side_effect=RuntimeError("unavailable"))))
+            context=SimpleNamespace(settings=SimpleNamespace(media_dir=Path(directory)),bot=SimpleNamespace(
+                download=AsyncMock(side_effect=RuntimeError("unavailable")),
+                send_message=AsyncMock(), send_rich_message=AsyncMock(),
+            ))
             service=SimpleNamespace(create_draft=AsyncMock(return_value=42))
             handler=PublicationHandlers(context,None,service)
             handler.show_draft=AsyncMock()
             asyncio.run(handler._create_draft([message]))
             self.assertEqual(service.create_draft.await_args.args[3],[])
             self.assertEqual(service.create_draft.await_args.args[4],rich.model_dump(mode="json",exclude_none=True))
-            handler.show_draft.assert_awaited_once_with(123,42)
+            handler.show_draft.assert_not_awaited()
+            context.bot.send_rich_message.assert_not_awaited()
+            context.bot.send_message.assert_awaited_once()
+            call = context.bot.send_message.await_args
+            self.assertIn("Черновик #42 сохранён", call.args[1])
+            self.assertEqual(call.kwargs["reply_markup"].inline_keyboard[0][0].callback_data, "draft_chat:42")

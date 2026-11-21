@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InaccessibleMessage, Message
 
 from .runtime import AppContext
 
@@ -36,6 +36,9 @@ class AdminAccess:
         return True
 
     async def guard_callback(self, callback: CallbackQuery) -> bool:
+        if isinstance(callback.message, InaccessibleMessage):
+            await callback.answer("Сообщение уже недоступно. Откройте /start.", show_alert=True)
+            return False
         if (
             not self.is_admin(callback.from_user.id)
             or not callback.message

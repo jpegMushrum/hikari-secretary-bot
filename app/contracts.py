@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 EVENT_REGISTRATION_SORTS = frozenset({"name", "pass", "registered_at"})
-PERSON_STATISTICS_SORTS = frozenset({"name", "visits", "last_visit"})
 
 
 class CapacityLimitReached(RuntimeError):

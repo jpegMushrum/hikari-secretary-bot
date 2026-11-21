@@ -26,16 +26,6 @@ def main() -> None:
         settings.reminder_options_minutes,
         settings.backend_url,
     )
-    log.info(
-        "AI topic UI configuration: target=%s auto_publish_time=%s questions=%s "
-        "vocabulary=%s grammar=%s",
-        settings.ai_topics.target.key if settings.ai_topics.target else None,
-        settings.ai_topics.auto_publish_time.strftime("%H:%M")
-        if settings.ai_topics.auto_publish_time else None,
-        settings.ai_topics.question_count,
-        settings.ai_topics.vocabulary_count,
-        settings.ai_topics.grammar_count,
-    )
     asyncio.run(SecretaryBot(settings).run())
 
 

@@ -4,19 +4,15 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
-from aiogram.enums import ParseMode
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message, User
 
 from ..access import AdminAccess
 from ..backend import BackendError
-from ..contracts import EVENT_REGISTRATION_SORTS, PERSON_STATISTICS_SORTS
+from ..contracts import EVENT_REGISTRATION_SORTS
 from ..formatting import format_local
 from ..keyboards import (
-    admin_feedback_detail_keyboard,
-    admin_feedbacks_keyboard,
-    admin_events_page_keyboard,
-    admin_statistics_keyboard,
+    admin_events_keyboard,
     binary_registration_keyboard,
     confirm_event_cancellation_keyboard,
     feedback_offer_keyboard,
@@ -33,9 +29,6 @@ from ..keyboards import (
 from ..presentation import (
     admin_events_rich_message,
     event_title,
-    feedback_detail_text,
-    feedbacks_rich_message,
-    people_statistics_rich_message,
     participants_rich_message,
     reminder_offset_label,
     telegram_identity_values,
@@ -54,8 +47,6 @@ class RegistrationHandlers:
         router.message.register(self.my_events, Command("events"))
         router.message.register(self.profile, Command("profile"))
         router.message.register(self.admin_registrations, Command("registrations"))
-        router.message.register(self.admin_feedback, Command("feedback"))
-        router.message.register(self.admin_statistics, Command("statistics"))
         router.callback_query.register(
             self.admin_registrations_button, F.data == "admin_registrations"
         )
@@ -89,29 +80,10 @@ class RegistrationHandlers:
         router.callback_query.register(self.unregister, F.data.startswith("unregister:"))
         router.callback_query.register(self.record_attendance, F.data.startswith("attendance:"))
         router.callback_query.register(self.show_participants, F.data.startswith("participants:"))
-        router.callback_query.register(self.show_past_events, F.data == "past_events")
-        router.callback_query.register(
-            self.paginate_admin_events, F.data.startswith("admin_events_page:")
-        )
+        router.callback_query.register(self.admin_registrations_button, F.data.startswith("admin_events_page:active:"))
         router.callback_query.register(self.ask_cancel_event, F.data.startswith("cancel_event:"))
         router.callback_query.register(
             self.confirm_cancel_event, F.data.startswith("confirm_cancel_event:")
-        )
-        router.callback_query.register(
-            self.show_admin_feedback, F.data == "admin_feedback"
-        )
-        router.callback_query.register(
-            self.show_admin_statistics, F.data == "admin_statistics"
-        )
-        router.callback_query.register(
-            self.paginate_admin_feedback, F.data.startswith("admin_feedback_page:")
-        )
-        router.callback_query.register(
-            self.show_feedback_detail, F.data.startswith("admin_feedback_item:")
-        )
-        router.callback_query.register(
-            self.paginate_admin_statistics,
-            F.data.startswith("admin_statistics:"),
         )
         router.callback_query.register(self.dismiss_cancel_event, F.data == "dismiss_cancel_event")
         router.callback_query.register(self.noop, F.data == "noop")
@@ -325,154 +297,12 @@ class RegistrationHandlers:
         await self._send_admin_events(callback.message.chat.id)
         await callback.answer()
 
-    async def admin_feedback(self, message: Message) -> None:
-        if not await self.access.guard_message(message):
-            return
-        await self._send_admin_feedbacks(message.chat.id, 0)
-
-    async def show_admin_feedback(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        await self._send_admin_feedbacks(callback.message.chat.id, 0)
-        await callback.answer()
-
-    async def paginate_admin_feedback(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        _, page_raw = callback.data.split(":", 1)
-        if not page_raw.isdigit():
-            await callback.answer("Некорректная страница", show_alert=True)
-            return
-        await self._send_admin_feedbacks(callback.message.chat.id, int(page_raw))
-        await callback.answer()
-
-    async def show_feedback_detail(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        _, feedback_raw, page_raw = callback.data.split(":")
-        feedback = await self.context.db.feedback_entry(int(feedback_raw))
-        if not feedback:
-            await callback.answer("Отзыв не найден", show_alert=True)
-            return
-        await callback.message.answer(
-            feedback_detail_text(feedback, self.context.settings.timezone),
-            parse_mode=ParseMode.HTML,
-            reply_markup=admin_feedback_detail_keyboard(
-                int(feedback_raw), int(page_raw)
-            ),
-        )
-        await callback.answer()
-
-    async def _send_admin_feedbacks(self, chat_id: int, page: int) -> None:
-        result = await self.context.db.feedback_entries_page(page)
-        await self.context.bot.send_rich_message(
-            chat_id,
-            feedbacks_rich_message(
-                result.items, result.page, result.pages,
-                self.context.settings.timezone,
-            ),
-            reply_markup=admin_feedbacks_keyboard(
-                result.items, result.page, result.pages
-            ),
-        )
-
-    async def admin_statistics(self, message: Message) -> None:
-        if not await self.access.guard_message(message):
-            return
-        await self._send_admin_statistics(message.chat.id, "name", 0)
-
-    async def show_admin_statistics(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        await self._send_admin_statistics(callback.message.chat.id, "name", 0)
-        await callback.answer()
-
-    async def paginate_admin_statistics(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        parts = callback.data.split(":")
-        if len(parts) != 3:
-            await callback.answer("Некорректная сортировка", show_alert=True)
-            return
-        _, sort_by, page_raw = parts
-        if sort_by not in PERSON_STATISTICS_SORTS or not page_raw.isdigit():
-            await callback.answer("Некорректная сортировка", show_alert=True)
-            return
-        await self._send_admin_statistics(
-            callback.message.chat.id, sort_by, int(page_raw)
-        )
-        await self._delete_replaced_rich_message(callback.message)
-        await callback.answer()
-
-    async def _send_admin_statistics(
-        self, chat_id: int, sort_by: str, page: int
-    ) -> None:
-        result = await self.context.db.people_statistics_page(sort_by, page)
-        await self.context.bot.send_rich_message(
-            chat_id,
-            people_statistics_rich_message(
-                result.items,
-                result.page,
-                result.pages,
-                sort_by,
-                self.context.settings.timezone,
-            ),
-            reply_markup=admin_statistics_keyboard(
-                sort_by, result.page, result.pages
-            ),
-        )
-
-    async def paginate_admin_events(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        parts = callback.data.split(":")
-        if len(parts) != 3 or parts[1] not in {"active", "past"} or not parts[2].isdigit():
-            await callback.answer("Некорректная страница", show_alert=True)
-            return
-        _, kind, page_raw = parts
-        if kind == "past":
-            await self._send_admin_events_page(callback.message.chat.id, True, int(page_raw))
-        else:
-            await self._send_admin_events(callback.message.chat.id)
-        await self._delete_replaced_rich_message(callback.message)
-        await callback.answer()
-
-    async def show_past_events(self, callback: CallbackQuery) -> None:
-        """Compatibility handler for buttons sent before paginated lists existed."""
-        if not await self.access.guard_callback(callback):
-            return
-        await self._send_admin_events_page(callback.message.chat.id, True, 0)
-        await self._delete_replaced_rich_message(callback.message)
-        await callback.answer()
-
-    async def _send_admin_events_page(self, chat_id: int, past: bool, page: int) -> None:
-        result = await self.context.db.admin_events_page(past, page)
-        await self.context.bot.send_rich_message(
-            chat_id,
-            admin_events_rich_message(
-                result.items,
-                past,
-                result.page,
-                result.pages,
-                self.context.settings.timezone,
-            ),
-            reply_markup=admin_events_page_keyboard(
-                result.items, result.page, result.pages, past
-            ),
-        )
-
     async def _send_admin_events(self, chat_id: int) -> None:
         events = await self.context.db.admin_events()
         await self.context.bot.send_rich_message(
             chat_id,
-            admin_events_rich_message(
-                events,
-                False,
-                0,
-                1,
-                self.context.settings.timezone,
-            ),
-            reply_markup=admin_events_page_keyboard(events, 0, 1, False),
+            admin_events_rich_message(events, self.context.settings.timezone),
+            reply_markup=admin_events_keyboard(events),
         )
 
     async def show_participants(self, callback: CallbackQuery) -> None:
@@ -500,26 +330,28 @@ class RegistrationHandlers:
         result = await self.context.db.event_registrations_page(
             post_id, page, sort_by=sort_by
         )
-        if not result.items:
-            await callback.message.answer("На это мероприятие пока никто не зарегистрирован.")
-        else:
-            await self.context.bot.send_rich_message(
-                callback.message.chat.id,
-                participants_rich_message(
-                    post_id,
-                    event_title(result.items[0]),
-                    result.items,
-                    result.page,
-                    result.pages,
-                    self.context.settings.timezone,
-                    sort_by,
-                ),
-                reply_markup=participants_keyboard(
-                    post_id, result.page, result.pages, sort_by
-                ),
-            )
-            if refreshes_table:
-                await self._delete_replaced_rich_message(callback.message)
+        event = await self.context.db.event_for_registration(post_id)
+        if event is None:
+            await callback.answer("Мероприятие не найдено", show_alert=True)
+            return
+        await self.context.bot.send_rich_message(
+            callback.message.chat.id,
+            participants_rich_message(
+                event_title(event),
+                result.total,
+                event["registrations"],
+                result.items,
+                result.page,
+                result.pages,
+                self.context.settings.timezone,
+                sort_by,
+            ),
+            reply_markup=participants_keyboard(
+                post_id, result.page, result.pages, sort_by
+            ),
+        )
+        if refreshes_table:
+            await self._delete_replaced_rich_message(callback.message)
         await callback.answer()
 
     async def _delete_replaced_rich_message(self, message: Message) -> None:
@@ -538,7 +370,7 @@ class RegistrationHandlers:
             return
         post_id = int(callback.data.split(":")[1])
         await callback.message.answer(
-            f"Отменить мероприятие #{post_id}? Зарегистрированные участники получат уведомление.",
+            f"Отменить мероприятие №{post_id}? Зарегистрированные участники получат уведомление.",
             reply_markup=confirm_event_cancellation_keyboard(post_id),
         )
         await callback.answer()

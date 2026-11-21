@@ -7,7 +7,6 @@ from aiogram.types import CallbackQuery, Message
 from ..access import AdminAccess
 from ..miniapp_menu import set_personal_menu
 from ..keyboards import (
-    admin_events_menu_keyboard,
     admin_menu_keyboard,
     user_menu_keyboard,
 )
@@ -34,9 +33,16 @@ class CoreHandlers:
         )
         router.callback_query.register(self.new_post, F.data == "admin_new_post")
         router.callback_query.register(
-            self.admin_events_menu, F.data == "admin_events_menu"
+            self.admin_home, F.data == "admin_events_menu"
         )
         router.callback_query.register(self.help_button, F.data == "admin_help")
+        # Consume retired controls so old messages cannot run removed tools.
+        router.callback_query.register(
+            self.retired_action,
+            F.data.startswith(("ai_", "admin_feedback", "admin_statistics", "admin_events_page:past:"))
+            | F.data.in_({"admin_ai_menu", "past_events"}),
+        )
+        router.message.register(self.retired_command, Command("statistics", "feedback"))
         router.callback_query.register(self.user_home, F.data == "user_home")
         router.callback_query.register(self.admin_home, F.data == "admin_home")
 
@@ -56,23 +62,20 @@ class CoreHandlers:
         await self._send_admin_home(message.answer)
 
     async def _send_admin_home(self, send) -> None:
+        limit_reached = await self.context.db.pending_posts_limit_reached()
         await send(
             "⚙️ Панель администратора\n\n"
-            "Выберите раздел: мероприятия и публикации либо генерация материалов через ИИ.\n\n"
-            "/events — ближайшие мероприятия\n"
-            "/profile — настройка пользовательского профиля\n"
-            "/help — помощь",
-            reply_markup=admin_menu_keyboard(),
+            "Чтобы создать публикацию, отправьте или перешлите анонс.",
+            reply_markup=admin_menu_keyboard(self.context.settings, limit_reached),
         )
 
-    async def _send_admin_events_menu(self, send) -> None:
-        publication_limit_reached = await self.context.db.pending_posts_limit_reached()
-        await send(
-            "📅 Мероприятия и публикации\n\n"
-            "Здесь можно создать публикацию, посмотреть очередь и управлять "
-            "мероприятиями и участниками.",
-            reply_markup=admin_events_menu_keyboard(publication_limit_reached),
-        )
+    async def retired_action(self, callback: CallbackQuery) -> None:
+        if await self.access.guard_callback(callback):
+            await callback.answer("Эта кнопка устарела. Откройте /start.", show_alert=True)
+
+    async def retired_command(self, message: Message) -> None:
+        if await self.access.guard_message(message):
+            await message.answer("Этот раздел доступен в панели клуба.")
 
     async def _send_user_home(self, send, is_admin: bool) -> None:
         await send(
@@ -84,7 +87,7 @@ class CoreHandlers:
     async def show_user_interface(self, callback: CallbackQuery) -> None:
         if not await self.access.guard_callback(callback):
             return
-        await self._send_user_home(callback.message.answer, True)
+        await self._send_user_home(callback.message.edit_text, True)
         await callback.answer()
 
     async def user_home(self, callback: CallbackQuery) -> None:
@@ -100,13 +103,11 @@ class CoreHandlers:
     async def admin_home(self, callback: CallbackQuery) -> None:
         if not await self.access.guard_callback(callback):
             return
-        await self._send_admin_home(callback.message.edit_text)
-        await callback.answer()
-
-    async def admin_events_menu(self, callback: CallbackQuery) -> None:
-        if not await self.access.guard_callback(callback):
-            return
-        await self._send_admin_events_menu(callback.message.edit_text)
+        if callback.message.rich_message:
+            # Telegram text edits cannot replace rich tables.
+            await self._send_admin_home(callback.message.answer)
+        else:
+            await self._send_admin_home(callback.message.edit_text)
         await callback.answer()
 
     async def new_post(self, callback: CallbackQuery) -> None:
@@ -120,7 +121,7 @@ class CoreHandlers:
             return
         await callback.message.answer(
             "Отправьте текст, фотографию с подписью, альбом или Rich Message. "
-            "Я создам черновик и покажу настройки публикации."
+            "Я сохраню черновик и предложу выбрать, где продолжить."
         )
         await callback.answer()
 
