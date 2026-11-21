@@ -150,7 +150,7 @@ class SecretaryBot:
     async def _configure_telegram_menu(self) -> None:
         user_commands = [
             BotCommand(command="start", description="Открыть главное меню"),
-            BotCommand(command="events", description="Мои мероприятия"),
+            BotCommand(command="events", description="Ближайшие мероприятия"),
             BotCommand(command="profile", description="Настройка профиля"),
         ]
         admin_commands = [
@@ -159,7 +159,7 @@ class SecretaryBot:
             BotCommand(command="registrations", description="Мероприятия и участники"),
             BotCommand(command="feedback", description="Отзывы пользователей"),
             BotCommand(command="statistics", description="Статистика людей"),
-            BotCommand(command="events", description="Мои мероприятия"),
+            BotCommand(command="events", description="Ближайшие мероприятия"),
             BotCommand(command="profile", description="Настройка профиля"),
             BotCommand(command="help", description="Помощь"),
         ]

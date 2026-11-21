@@ -235,8 +235,12 @@ class BackendDatabase:
                 user_id, "registration", post_id=flow.get("post_id"), stage=stage
             )
 
-    async def delete_registration_flow(self, user_id: int) -> None:
-        await self._delete_flow(user_id, "registration")
+    async def delete_registration_flow(self, user_id: int, post_id: int, stage: str) -> bool:
+        result = await self.client.request(
+            "DELETE", f"/internal/bot/v1/flows/{user_id}/registration",
+            params={"publication_id": post_id, "stage": stage},
+        )
+        return bool(result["deleted"])
 
     async def set_event(
         self, post_id: int, title: str, starts_at: datetime, ends_at: datetime
@@ -296,11 +300,11 @@ class BackendDatabase:
                 return None
             raise
 
-    async def available_events(self, user_id: int) -> list[dict]:
+    async def upcoming_events(self, user_id: int) -> list[dict]:
         return await self.client.request(
             "GET",
             "/internal/bot/v1/events",
-            params={"view": "available", "telegram_id": user_id},
+            params={"view": "upcoming", "telegram_id": user_id},
         )
 
     async def registration(self, user_id: int, post_id: int) -> dict | None:
@@ -329,14 +333,22 @@ class BackendDatabase:
         except BackendError as error:
             if error.code == "capacity_limit":
                 raise CapacityLimitReached(5, "активных мероприятий") from error
-            if error.status >= 500:
-                raise
-            return False
+            if error.code == "event_unavailable":
+                return False
+            raise
 
-    async def user_registrations(self, user_id: int) -> list[dict]:
-        return await self.client.request(
-            "GET", f"/internal/bot/v1/people/{user_id}/registrations"
-        )
+    async def update_reminder(self, user_id: int, post_id: int, minutes: int | None) -> bool:
+        try:
+            result = await self.client.request(
+                "PATCH",
+                f"/internal/bot/v1/events/{post_id}/registrations/{user_id}/reminder",
+                json={"reminder_offset_minutes": minutes},
+            )
+        except BackendError as error:
+            if error.status == 409 or (error.status == 400 and error.code == "invalid_reminder"):
+                return False
+            raise
+        return bool(result["updated"])
 
     async def cancel_registration(self, user_id: int, post_id: int) -> bool:
         result = await self.client.request(
@@ -383,11 +395,11 @@ class BackendDatabase:
     async def due_reminders(self) -> list[dict]:
         return await self.client.request("GET", "/internal/bot/v1/reminders/due")
 
-    async def mark_reminder_sent(self, user_id: int, post_id: int) -> None:
+    async def mark_reminder_sent(self, user_id: int, post_id: int, minutes: int) -> None:
         await self.client.request(
             "POST",
             "/internal/bot/v1/reminders/mark-sent",
-            json={"telegram_user_id": user_id, "publication_id": post_id},
+            json={"telegram_user_id": user_id, "publication_id": post_id, "reminder_offset_minutes": minutes},
         )
 
     async def due_attendance_prompts(self) -> list[dict]:

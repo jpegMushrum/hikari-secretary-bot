@@ -501,11 +501,20 @@ class AccessAndPresentationTests(unittest.TestCase):
 
         db.record_attendance.assert_awaited_once_with(200, 7, True)
         db.feedback_enabled.assert_awaited_once_with(200)
-        self.assertEqual(
-            callback.message.answer.await_args.args[0],
-            "Хотите оставить обратную связь?",
-        )
+        callback.message.answer.assert_not_awaited()
+        confirmation = callback.message.edit_text.await_args
+        self.assertIn("Посещение отмечено", confirmation.args[0])
+        self.assertIn("Хотите оставить обратную связь?", confirmation.args[0])
+        self.assertIsNotNone(confirmation.kwargs["reply_markup"])
         callback.answer.assert_awaited_once()
+
+        db.feedback_enabled.side_effect = TimeoutError()
+        with self.assertLogs("app.handlers.registrations", level="ERROR"):
+            asyncio.run(handlers.record_attendance(callback))
+        confirmation = callback.message.edit_text.await_args
+        self.assertEqual(confirmation.args[0], "Спасибо! Посещение отмечено.")
+        self.assertIsNone(confirmation.kwargs["reply_markup"])
+        callback.message.answer.assert_not_awaited()
 
     def test_statistics_table_is_sent_only_after_admin_guard(self) -> None:
         context = SimpleNamespace(

@@ -74,24 +74,24 @@ def binary_registration_keyboard(post_id: int, field: str) -> InlineKeyboardMark
 
 
 def reminder_choice_keyboard(
-    post_id: int, options_minutes: tuple[int, ...]
+    post_id: int, options_minutes: tuple[int, ...], *, editing: bool = False
 ) -> InlineKeyboardMarkup:
+    action = "update_reminder" if editing else "reminder"
     rows = [[InlineKeyboardButton(
         text=f"🔔 {reminder_offset_label(minutes)}",
-        callback_data=f"reminder:{post_id}:{minutes}",
+        callback_data=f"{action}:{post_id}:{minutes}",
     )] for minutes in options_minutes]
     rows.append([InlineKeyboardButton(
-        text="🔕 Не напоминать", callback_data=f"reminder:{post_id}:0"
+        text="🔕 Не напоминать", callback_data=f"{action}:{post_id}:0"
     )])
+    if editing:
+        rows.append([InlineKeyboardButton(text="← Назад", callback_data=f"manage:{post_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def user_menu_keyboard(show_admin_return: bool = False) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(
-            text="🎟 Найти мероприятие", callback_data="available_events"
-        )],
-        [InlineKeyboardButton(text="📅 Мои мероприятия", callback_data="my_events")],
+        [InlineKeyboardButton(text="📅 Ближайшие мероприятия", callback_data="my_events")],
         [InlineKeyboardButton(
             text="💬 Оставить обратную связь", callback_data="feedback_manual"
         )],
@@ -217,29 +217,19 @@ def _navigation_row(prefix: str, page: int, pages: int) -> list[InlineKeyboardBu
     return row
 
 
-def available_events_keyboard(
-    events: list[dict], show_admin_return: bool = False
-) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(
-        text=f"🎟 {event_title(event)[:48]}",
-        callback_data=f"register_event:{event['post_id']}",
-    )] for event in events]
-    rows.append([InlineKeyboardButton(text="⌂ Главное меню", callback_data="user_home")])
-    if show_admin_return:
-        rows.append([InlineKeyboardButton(
-            text="⚙️ Панель администратора", callback_data="admin_home"
-        )])
-    return InlineKeyboardMarkup(inline_keyboard=rows)
-
-
 def user_events_keyboard(
-    events: list[dict], show_admin_return: bool = False
+    events: list[dict], show_admin_return: bool = False, page: int = 0, pages: int = 1
 ) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(
-        text=f"✖ Отменить · {event_title(event)[:38]}",
-        callback_data=f"unregister:{event['post_id']}",
-    )] for event in events]
-    rows.append([InlineKeyboardButton(text="⌂ Главное меню", callback_data="user_home")])
+    rows = []
+    for event in events:
+        label, action = ("Управление записью", "manage") if event["registered"] else ("Записаться", "register_event")
+        rows.append([InlineKeyboardButton(
+            text=f"{label} · {event_title(event)[:38]}",
+            callback_data=f"{action}:{event['post_id']}",
+        )])
+    if pages > 1:
+        rows.append(_navigation_row("my_events_page", page, pages))
+    rows.append([InlineKeyboardButton(text="← Главное меню", callback_data="user_home")])
     if show_admin_return:
         rows.append([InlineKeyboardButton(
             text="⚙️ Панель администратора", callback_data="admin_home"
@@ -307,7 +297,7 @@ def profile_keyboard(
             ),
             callback_data="feedback_toggle",
         )],
-        [InlineKeyboardButton(text="⌂ Главное меню", callback_data="user_home")],
+        [InlineKeyboardButton(text="← Главное меню", callback_data="user_home")],
     ]
     if show_admin_return:
         rows.append([InlineKeyboardButton(
@@ -323,10 +313,18 @@ def profile_answer_keyboard(field: str) -> InlineKeyboardMarkup:
     ]])
 
 
-def registration_cancel_keyboard(post_id: int) -> InlineKeyboardMarkup:
+def manage_registration_keyboard(post_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Отменить регистрацию", callback_data=f"unregister:{post_id}")
+        InlineKeyboardButton(text="Управление записью", callback_data=f"manage:{post_id}")
     ]])
+
+
+def registration_actions_keyboard(post_id: int) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Изменить напоминание", callback_data=f"edit_reminder:{post_id}")],
+        [InlineKeyboardButton(text="Отменить регистрацию", callback_data=f"unregister:{post_id}:list")],
+        [InlineKeyboardButton(text="← Ближайшие мероприятия", callback_data="my_events")],
+    ])
 
 
 def attendance_keyboard(post_id: int) -> InlineKeyboardMarkup:

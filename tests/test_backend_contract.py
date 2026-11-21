@@ -22,6 +22,22 @@ class FakeClient:
 
 
 class BackendPublicationContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_participant_event_and_reminder_contract(self):
+        from app.backend import BackendError
+        client = FakeClient([[], {"updated": True}, BackendError(409, "registration_unavailable"), None])
+        database = BackendDatabase(client)
+        self.assertEqual(await database.upcoming_events(12), [])
+        self.assertTrue(await database.update_reminder(12, 9, None))
+        self.assertFalse(await database.update_reminder(12, 9, 30))
+        await database.mark_reminder_sent(12, 9, 60)
+        self.assertEqual(client.calls, [
+            ("GET", "/internal/bot/v1/events", {"params": {"view": "upcoming", "telegram_id": 12}}),
+            ("PATCH", "/internal/bot/v1/events/9/registrations/12/reminder", {"json": {"reminder_offset_minutes": None}}),
+            ("PATCH", "/internal/bot/v1/events/9/registrations/12/reminder", {"json": {"reminder_offset_minutes": 30}}),
+            ("POST", "/internal/bot/v1/reminders/mark-sent",
+             {"json": {"telegram_user_id": 12, "publication_id": 9, "reminder_offset_minutes": 60}}),
+        ])
+
     async def test_claim_due_maps_backend_snake_case_delivery(self):
         database = BackendDatabase(FakeClient([{
             "id": 4, "publication_id": 9, "creator_telegram_id": 12,

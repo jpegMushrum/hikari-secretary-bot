@@ -6,6 +6,38 @@ from zoneinfo import ZoneInfo
 
 from aiogram.types import InputRichMessage, MessageEntity, RichMessage
 
+REGISTRATION_LABEL = "Зарегистрироваться"
+
+
+def _button_label(text) -> str:
+    if isinstance(text, str):
+        return text
+    if isinstance(text, list):
+        return "".join(_button_label(part) for part in text)
+    if isinstance(text, dict):
+        return _button_label(text.get("text", text.get("items")))
+    return ""
+
+
+def _remove_registration_buttons(value) -> None:
+    if isinstance(value, list):
+        for child in value:
+            _remove_registration_buttons(child)
+    elif isinstance(value, dict):
+        for child in value.values():
+            _remove_registration_buttons(child)
+        blocks = value.get("blocks")
+        if isinstance(blocks, list):
+            for block in blocks[:]:
+                if block.get("type") != "buttons":
+                    continue
+                block["buttons"] = [
+                    button for button in block["buttons"]
+                    if _button_label(button["text"]).strip().casefold() != REGISTRATION_LABEL.casefold()
+                ]
+                if not block["buttons"]:
+                    blocks.remove(block)
+
 
 def entities_to_json(entities: Iterable[MessageEntity] | None) -> list[dict]:
     if not entities:
@@ -28,13 +60,14 @@ def rich_message_from_json(
 ) -> InputRichMessage:
     converted = _convert_rich_media(item)
     if registration_url:
+        _remove_registration_buttons(converted)
         converted["blocks"] = [
             *converted.get("blocks", []),
             {
                 "type": "buttons",
                 "buttons": [
                     {
-                        "text": "Зарегистрироваться",
+                        "text": REGISTRATION_LABEL,
                         "url": registration_url,
                         "style": "success",
                     }

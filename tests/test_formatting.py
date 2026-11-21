@@ -67,5 +67,31 @@ class FormattingTests(unittest.TestCase):
         self.assertEqual(button_block.buttons[0].style, "success")
         self.assertIsNone(button_block.align)
 
+    def test_reused_announcement_replaces_old_registration_buttons_only_at_delivery(self):
+        old_url = "https://t.me/example_bot?start=event_1"
+        url = "https://t.me/example_bot?start=event_2"
+        signup = {"text": "Зарегистрироваться", "url": old_url}
+        other = {"text": "Канал клуба", "url": "https://t.me/example"}
+        stored = {"blocks": [
+            {"type": "buttons", "buttons": [signup, other]},
+            {"type": "details", "summary": "О встрече", "blocks": [
+                {"type": "paragraph", "text": "Расписание"},
+                {"type": "buttons", "buttons": [
+                    {"text": {"type": "bold", "text": "ЗАРЕГИСТРИРОВАТЬСЯ"}, "url": old_url},
+                ]},
+            ]},
+        ]}
+
+        outgoing = rich_message_from_json(stored, url)
+
+        self.assertEqual([block.type for block in outgoing.blocks], ["buttons", "details", "buttons"])
+        self.assertEqual([button.url for button in outgoing.blocks[0].buttons], [other["url"]])
+        self.assertEqual([block.type for block in outgoing.blocks[1].blocks], ["paragraph"])
+        button, = outgoing.blocks[-1].buttons
+        self.assertEqual((button.text, button.url, button.style), ("Зарегистрироваться", url, "success"))
+        untouched = rich_message_from_json(stored)
+        self.assertEqual(untouched.blocks[0].buttons[0].url, old_url)
+        self.assertEqual(untouched.blocks[1].blocks[-1].buttons[0].url, old_url)
+
 if __name__ == "__main__":
     unittest.main()

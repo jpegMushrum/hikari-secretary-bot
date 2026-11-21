@@ -40,7 +40,7 @@ class CoreHandlersTests(unittest.TestCase):
         markup = callback.message.answer.await_args.kwargs["reply_markup"]
         self.assertEqual(
             markup.inline_keyboard[0][0].callback_data,
-            "available_events",
+            "my_events",
         )
         callback.answer.assert_awaited_once_with()
 

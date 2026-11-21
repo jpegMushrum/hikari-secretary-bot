@@ -10,13 +10,8 @@
 `TELEGRAM_BOT_TOKEN` тестового бота, числовые `ADMIN_IDS` через запятую
 и тестовые цели публикаций.
 
-`LOCAL_DATABASE_NAME` указывает имя заранее подготовленной базы в
-PostgreSQL локального стека. По умолчанию Compose ожидает копию
-`hikari_bot_local_20261117` в volume проекта `hikari-miniapp-dev`. На новой
-машине задайте `LOCAL_DATABASE_NAME=hikari_dev`, чтобы использовать пустую
-базу, которую создаёт PostgreSQL при первичной инициализации volume. Сервис
-`migrate` применит к выбранной базе миграции. Для работы на копии данных
-предварительно восстановите её под выбранным именем.
+При инициализации тома PostgreSQL создаёт базу `hikari_dev`. Сервис
+`migrate` применяет к ней миграции перед запуском backend.
 
 ```sh
 docker compose -f docker-compose.bot-local.yml up -d --build
@@ -24,8 +19,9 @@ docker compose -f docker-compose.bot-local.yml ps
 docker compose -f docker-compose.bot-local.yml logs -f bot
 ```
 
-Miniapp доступен на [localhost:5173](http://localhost:5173). Бот запускается
-с включённой фоновой доставкой и отправляет сообщения в заданные цели.
+Miniapp доступен на [localhost:5173](http://localhost:5173).
+`BOT_BACKGROUND_WORKERS_ENABLED` в корневом `.env` управляет фоновой
+доставкой сообщений в заданные цели.
 Compose отключает открытие miniapp из Telegram. Для генерации тем ИИ
 задайте ключ DeepSeek и тестовую цель по [руководству по ИИ-материалам](ai-materials.md).
 

@@ -6,7 +6,7 @@ import logging
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from ..formatting import format_local
-from ..keyboards import attendance_keyboard, registration_cancel_keyboard
+from ..keyboards import attendance_keyboard, manage_registration_keyboard
 from ..presentation import event_title, friendly_delivery_error
 from ..publishers import TelegramPublisher
 from ..runtime import AppContext
@@ -115,15 +115,24 @@ class SchedulerWorker:
             log.info("Due event reminders found: count=%s", len(reminders))
         for reminder in reminders:
             try:
+                events = await self.context.db.upcoming_events(reminder["user_id"])
+                if not any(
+                    event["post_id"] == reminder["post_id"] and event["registered"]
+                    and event["reminders_enabled"]
+                    and event["reminder_offset_minutes"] == reminder["reminder_offset_minutes"]
+                    and event["starts_at"] == reminder["starts_at"]
+                    for event in events
+                ):
+                    continue
                 await self.context.bot.send_message(
                     reminder["user_id"],
                     f"Напоминание: скоро начнётся мероприятие «{event_title(reminder)}».\n"
                     f"Начало: {format_local(reminder['starts_at'], self.context.settings.timezone)} "
                     f"({self.context.settings.timezone_name}).",
-                    reply_markup=registration_cancel_keyboard(reminder["post_id"]),
+                    reply_markup=manage_registration_keyboard(reminder["post_id"]),
                 )
                 await self.context.db.mark_reminder_sent(
-                    reminder["user_id"], reminder["post_id"]
+                    reminder["user_id"], reminder["post_id"], reminder["reminder_offset_minutes"]
                 )
                 log.info(
                     "Event reminder sent: post_id=%s user_id=%s",
@@ -135,7 +144,7 @@ class SchedulerWorker:
                     reminder["post_id"], reminder["user_id"],
                 )
                 await self.context.db.mark_reminder_sent(
-                    reminder["user_id"], reminder["post_id"]
+                    reminder["user_id"], reminder["post_id"], reminder["reminder_offset_minutes"]
                 )
             except Exception:
                 log.exception("Could not send event reminder")

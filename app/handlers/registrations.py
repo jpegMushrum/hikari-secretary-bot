@@ -9,6 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message, User
 
 from ..access import AdminAccess
+from ..backend import BackendError
 from ..contracts import EVENT_REGISTRATION_SORTS, PERSON_STATISTICS_SORTS
 from ..formatting import format_local
 from ..keyboards import (
@@ -16,7 +17,6 @@ from ..keyboards import (
     admin_feedbacks_keyboard,
     admin_events_page_keyboard,
     admin_statistics_keyboard,
-    available_events_keyboard,
     binary_registration_keyboard,
     confirm_event_cancellation_keyboard,
     feedback_offer_keyboard,
@@ -24,7 +24,8 @@ from ..keyboards import (
     participants_keyboard,
     profile_answer_keyboard,
     profile_keyboard,
-    registration_cancel_keyboard,
+    manage_registration_keyboard,
+    registration_actions_keyboard,
     reminder_choice_keyboard,
     user_events_keyboard,
     user_menu_keyboard,
@@ -63,12 +64,16 @@ class RegistrationHandlers:
             self.answer_registration_question,
             F.data.startswith("registration_answer:"),
         )
-        router.callback_query.register(self.show_available_events, F.data == "available_events")
+        router.callback_query.register(self.show_my_events, F.data.in_({"my_events", "available_events"}))
         router.callback_query.register(
-            self.paginate_available_events, F.data.startswith("available_events_page:")
+            self.paginate_my_events, F.data.startswith("available_events_page:")
         )
         router.callback_query.register(self.register_from_menu, F.data.startswith("register_event:"))
-        router.callback_query.register(self.show_my_events, F.data == "my_events")
+        router.callback_query.register(self.manage_registration, F.data.startswith("manage:"))
+        router.callback_query.register(self.edit_reminder, F.data.startswith("edit_reminder:"))
+        router.callback_query.register(self.update_reminder, F.data.startswith("update_reminder:"))
+        # Refresh the card if an older message still has the retired profile shortcut.
+        router.callback_query.register(self.manage_registration, F.data.startswith("edit_event_profile:"))
         router.callback_query.register(
             self.paginate_my_events, F.data.startswith("my_events_page:")
         )
@@ -120,57 +125,17 @@ class RegistrationHandlers:
         if not callback.message or callback.message.chat.type != "private":
             await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
             return
-        await self._send_user_events(callback.from_user.id, callback.message.answer)
+        await self._send_user_events(callback.from_user.id, callback.message.edit_text)
         await callback.answer()
 
     async def paginate_my_events(self, callback: CallbackQuery) -> None:
         if not callback.message or callback.message.chat.type != "private":
             await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
             return
-        await self._send_user_events(
-            callback.from_user.id, callback.message.edit_text
-        )
+        value = callback.data.rsplit(":", 1)[1]
+        page = int(value) if value.isdigit() else 0
+        await self._send_user_events(callback.from_user.id, callback.message.edit_text, page)
         await callback.answer()
-
-    async def show_available_events(self, callback: CallbackQuery) -> None:
-        if not callback.message or callback.message.chat.type != "private":
-            await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
-            return
-        await self._send_available_events(callback.from_user.id, callback.message.answer)
-        await callback.answer()
-
-    async def paginate_available_events(self, callback: CallbackQuery) -> None:
-        if not callback.message or callback.message.chat.type != "private":
-            await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
-            return
-        await self._send_available_events(
-            callback.from_user.id, callback.message.edit_text
-        )
-        await callback.answer()
-
-    async def _send_available_events(self, user_id: int, send) -> None:
-        events = await self.context.db.available_events(user_id)
-        if not events:
-            await send(
-                "Сейчас нет доступных мероприятий, на которые вы ещё не зарегистрированы.",
-                reply_markup=user_menu_keyboard(
-                    show_admin_return=self._is_admin(user_id)
-                ),
-            )
-            return
-        lines = ["🎟 Доступные мероприятия"]
-        for index, row in enumerate(events, 1):
-            starts = format_local(row["starts_at"], self.context.settings.timezone)
-            lines.append(
-                f"\n{index}. {event_title(row)}\n"
-                f"   🗓 {starts} ({self.context.settings.timezone_name})"
-            )
-        await send(
-            "\n".join(lines),
-            reply_markup=available_events_keyboard(
-                events, self._is_admin(user_id)
-            ),
-        )
 
     async def register_from_menu(self, callback: CallbackQuery) -> None:
         if not callback.message or callback.message.chat.type != "private":
@@ -195,7 +160,7 @@ class RegistrationHandlers:
         await self.context.db.update_telegram_identity(
             callback.from_user.id, *telegram_identity_values(callback.from_user)
         )
-        await self._send_profile(callback.from_user.id, callback.message.answer)
+        await self._send_profile(callback.from_user.id, callback.message.edit_text)
         await callback.answer()
 
     async def _send_profile(self, user_id: int, send) -> None:
@@ -234,7 +199,7 @@ class RegistrationHandlers:
         if not callback.message or callback.message.chat.type != "private":
             await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
             return
-        if await self.context.db.registration_flow(callback.from_user.id):
+        if await self._has_open_registration(callback.from_user.id):
             await callback.answer("Сначала завершите текущую регистрацию", show_alert=True)
             return
         if await self.context.db.feedback_flow(callback.from_user.id):
@@ -243,39 +208,111 @@ class RegistrationHandlers:
         await self.context.db.begin_profile_edit(callback.from_user.id)
         profile = await self.context.db.profile(callback.from_user.id)
         prefix = f"Сейчас указано: {profile['full_name']}.\n" if profile else ""
-        await callback.message.answer(
+        await callback.message.edit_text(
             f"{prefix}Введите имя и фамилию одним сообщением."
         )
         await callback.answer()
 
-    async def _send_user_events(self, user_id: int, send) -> None:
-        events = await self.context.db.user_registrations(user_id)
+    async def _send_user_events(self, user_id: int, send, page: int = 0) -> None:
+        events = await self.context.db.upcoming_events(user_id)
         if not events:
             await send(
-                "У вас пока нет активных регистраций.",
-                reply_markup=user_menu_keyboard(
-                    show_admin_return=self._is_admin(user_id)
-                ),
+                "Ближайших мероприятий пока нет.",
+                reply_markup=user_events_keyboard([], self._is_admin(user_id)),
             )
             return
-        lines = ["📅 Мои мероприятия"]
-        for index, row in enumerate(events, 1):
-            starts = format_local(row["starts_at"], self.context.settings.timezone)
-            if row["reminders_enabled"]:
-                reminder = reminder_offset_label(row["reminder_offset_minutes"])
-            else:
-                reminder = "выключено"
+        page_size = 10
+        pages = (len(events) + page_size - 1) // page_size
+        page = min(page, pages - 1)
+        first = page_size * page
+        events = events[first:first + page_size]
+        lines = ["📅 Ближайшие мероприятия"]
+        for index, event in enumerate(events, first + 1):
+            starts = format_local(event["starts_at"], self.context.settings.timezone)
+            status = "✅ Вы записаны" if event["registered"] else "Запись открыта"
             lines.append(
-                f"\n{index}. {event_title(row)}\n"
-                f"   🗓 {starts} ({self.context.settings.timezone_name})\n"
-                f"   🔔 Напоминание: {reminder}"
+                f"\n{index}. {event_title(event)[:160]}\n"
+                f"   🗓 {starts} ({self.context.settings.timezone_name})\n   {status}"
             )
+            if event["registered"]:
+                lines.append(f"   🔔 Напоминание: {self._reminder_label(event)}")
         await send(
             "\n".join(lines),
-            reply_markup=user_events_keyboard(
-                events, self._is_admin(user_id)
+            reply_markup=user_events_keyboard(events, self._is_admin(user_id), page, pages),
+        )
+
+    @staticmethod
+    def _reminder_label(event: dict) -> str:
+        return reminder_offset_label(event["reminder_offset_minutes"]) if event["reminders_enabled"] else "выключено"
+
+    async def _registered_event(self, callback: CallbackQuery) -> dict | None:
+        if not callback.message or callback.message.chat.type != "private":
+            await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
+            return None
+        post_id = int(callback.data.split(":")[1])
+        event = await self._upcoming_event(callback.from_user.id, post_id)
+        if event and event["registered"]:
+            return event
+        await callback.answer("Запись уже недоступна.", show_alert=True)
+        return None
+
+    async def _upcoming_event(self, user_id: int, post_id: int) -> dict | None:
+        events = await self.context.db.upcoming_events(user_id)
+        return next((event for event in events if event["post_id"] == post_id), None)
+
+    async def _has_open_registration(self, user_id: int) -> bool:
+        flow = await self.context.db.registration_flow(user_id)
+        if not flow:
+            return False
+        event = await self._upcoming_event(user_id, flow["post_id"])
+        if event and not event["registered"]:
+            return True
+        deleted = await self.context.db.delete_registration_flow(user_id, flow["post_id"], flow["stage"])
+        return not deleted and bool(await self.context.db.registration_flow(user_id))
+
+    async def manage_registration(self, callback: CallbackQuery) -> None:
+        event = await self._registered_event(callback)
+        if event is None:
+            return
+        starts = format_local(event["starts_at"], self.context.settings.timezone)
+        await callback.message.edit_text(
+            f"{event_title(event)}\n🗓 {starts} ({self.context.settings.timezone_name})\n"
+            f"✅ Вы записаны\n🔔 Напоминание: {self._reminder_label(event)}",
+            reply_markup=registration_actions_keyboard(event["post_id"]),
+        )
+        await callback.answer()
+
+    async def edit_reminder(self, callback: CallbackQuery) -> None:
+        event = await self._registered_event(callback)
+        if event is None:
+            return
+        await callback.message.edit_text(
+            f"{event_title(event)}\nКогда вам напомнить о мероприятии?",
+            reply_markup=reminder_choice_keyboard(
+                event["post_id"], self._reminder_options(event), editing=True
             ),
         )
+        await callback.answer()
+
+    async def update_reminder(self, callback: CallbackQuery) -> None:
+        event = await self._registered_event(callback)
+        if event is None:
+            return
+        minutes = int(callback.data.split(":")[2])
+        post_id = event["post_id"]
+        options = self._reminder_options(event)
+        if minutes and minutes not in options:
+            await callback.answer("Интервал недоступен. Вернитесь назад и выберите другое время.", show_alert=True)
+            return
+        if not await self.context.db.update_reminder(callback.from_user.id, post_id, minutes or None):
+            await callback.answer("Запись или время напоминания уже недоступны.", show_alert=True)
+            return
+        label = reminder_offset_label(minutes) if minutes else "выключено"
+        await callback.message.edit_text(
+            f"{event_title(event)}\nНапоминание: {label}.",
+            reply_markup=manage_registration_keyboard(post_id),
+        )
+        await callback.answer("Напоминание сохранено")
 
     async def admin_registrations(self, message: Message) -> None:
         if not await self.access.guard_message(message):
@@ -577,7 +614,7 @@ class RegistrationHandlers:
                 "Сначала завершите ввод отзыва, затем снова нажмите «Зарегистрироваться»."
             )
             return
-        event = await self.context.db.event_for_registration(post_id)
+        event = await self._upcoming_event(user_id, post_id)
         if not event:
             await send("Регистрация на это мероприятие недоступна.")
             return
@@ -587,11 +624,10 @@ class RegistrationHandlers:
         await self.context.db.update_telegram_identity(
             user_id, *telegram_identity_values(user)
         )
-        current = await self.context.db.registration(user_id, post_id)
-        if current and current["status"] == "registered":
+        if event["registered"]:
             await send(
                 f"Вы уже зарегистрированы: {event_title(event)}.",
-                reply_markup=registration_cancel_keyboard(post_id),
+                reply_markup=manage_registration_keyboard(post_id),
             )
             return
         profile = await self.context.db.profile(user_id)
@@ -600,21 +636,14 @@ class RegistrationHandlers:
             for field in ("is_russian_citizen", "is_itmo_student")
         )
         if profile_complete:
-            await self.context.db.update_telegram_identity(
-                user_id, *telegram_identity_values(user)
-            )
             await self.context.db.begin_registration_flow(user_id, post_id, "reminder")
-            options = await self._available_reminder_options(post_id)
             await send(
                 f"Вы регистрируетесь на мероприятие: {event_title(event)}.\n\n"
                 "Когда вам напомнить о мероприятии?",
-                reply_markup=reminder_choice_keyboard(post_id, options),
+                reply_markup=reminder_choice_keyboard(post_id, self._reminder_options(event)),
             )
             return
         if profile:
-            await self.context.db.update_telegram_identity(
-                user_id, *telegram_identity_values(user)
-            )
             await self.context.db.begin_registration_flow(user_id, post_id, "citizenship")
             await send(
                 "Чтобы завершить настройку профиля, ответьте на два вопроса.\n\n"
@@ -629,6 +658,9 @@ class RegistrationHandlers:
         )
 
     async def _continue_profile(self, message: Message, flow: dict) -> None:
+        if not await self._event_for_signup_answer(message.from_user.id, flow):
+            await message.answer("Этот запрос на регистрацию уже неактуален.")
+            return
         value = " ".join((message.text or "").strip().split())
         if not 1 < len(value) <= 160:
             await message.answer("Введите имя и фамилию длиной от 2 до 160 символов.")
@@ -647,6 +679,13 @@ class RegistrationHandlers:
                 ),
             )
 
+    async def _event_for_signup_answer(self, user_id: int, flow: dict) -> dict | None:
+        event = await self._upcoming_event(user_id, flow["post_id"])
+        if event and not event["registered"]:
+            return event
+        await self.context.db.delete_registration_flow(user_id, flow["post_id"], flow["stage"])
+        return None
+
     async def answer_registration_question(self, callback: CallbackQuery) -> None:
         if not callback.message or callback.message.chat.type != "private":
             await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
@@ -661,6 +700,10 @@ class RegistrationHandlers:
             or flow["post_id"] != post_id
             or flow["stage"] != expected_stage
         ):
+            await callback.answer("Этот вопрос уже неактуален", show_alert=True)
+            return
+        event = await self._event_for_signup_answer(callback.from_user.id, flow)
+        if event is None:
             await callback.answer("Этот вопрос уже неактуален", show_alert=True)
             return
         value = value_raw == "1"
@@ -682,20 +725,13 @@ class RegistrationHandlers:
             await self.context.db.update_registration_flow(
                 callback.from_user.id, "reminder"
             )
-            await self._show_reminder_options(callback.message, post_id)
+            await callback.message.edit_text(
+                "Когда вам напомнить о мероприятии?",
+                reply_markup=reminder_choice_keyboard(post_id, self._reminder_options(event)),
+            )
         await callback.answer()
 
-    async def _show_reminder_options(self, message: Message, post_id: int) -> None:
-        options = await self._available_reminder_options(post_id)
-        await message.edit_text(
-            "Когда вам напомнить о мероприятии?",
-            reply_markup=reminder_choice_keyboard(post_id, options),
-        )
-
-    async def _available_reminder_options(self, post_id: int) -> tuple[int, ...]:
-        event = await self.context.db.event_for_registration(post_id)
-        if not event:
-            return ()
+    def _reminder_options(self, event: dict) -> tuple[int, ...]:
         starts_at = datetime.fromisoformat(event["starts_at"])
         now = datetime.now(timezone.utc)
         return tuple(
@@ -776,8 +812,25 @@ class RegistrationHandlers:
         ):
             await callback.answer("Некорректный интервал", show_alert=True)
             return
-        if offset and offset not in await self._available_reminder_options(post_id):
-            await self._show_reminder_options(callback.message, post_id)
+        user_id = callback.from_user.id
+        event = await self._upcoming_event(user_id, post_id)
+        if not event or event["registered"]:
+            await self.context.db.delete_registration_flow(user_id, post_id, "reminder")
+            if event:
+                await callback.message.edit_text(
+                    f"Вы уже зарегистрированы: {event_title(event)}.",
+                    reply_markup=manage_registration_keyboard(post_id),
+                )
+            else:
+                await callback.message.edit_text("Регистрация на это мероприятие уже закрыта.")
+            await callback.answer()
+            return
+        options = self._reminder_options(event)
+        if offset and offset not in options:
+            await callback.message.edit_text(
+                "Когда вам напомнить о мероприятии?",
+                reply_markup=reminder_choice_keyboard(post_id, options),
+            )
             await callback.answer(
                 "Это время напоминания уже прошло. Выберите другой вариант.",
                 show_alert=True,
@@ -790,16 +843,33 @@ class RegistrationHandlers:
         ):
             await callback.answer("Сначала заполните профиль", show_alert=True)
             return
-        registered = await self.context.db.register(
-            callback.from_user.id, post_id, offset or None
-        )
+        try:
+            registered = await self.context.db.register(user_id, post_id, offset or None)
+        except BackendError as error:
+            if error.code == "invalid_reminder":
+                await callback.message.edit_text(
+                    "Выберите другое время напоминания.",
+                    reply_markup=reminder_choice_keyboard(
+                        post_id, tuple(value for value in self._reminder_options(event) if value != offset)
+                    ),
+                )
+                await callback.answer("Этот интервал уже недоступен.")
+                return
+            if error.code == "profile_incomplete":
+                await self.context.db.delete_registration_flow(user_id, post_id, "reminder")
+                await callback.message.edit_text("Сначала заполните профиль.", reply_markup=user_menu_keyboard(self._is_admin(user_id)))
+                await callback.answer()
+                return
+            raise
+        await self.context.db.delete_registration_flow(user_id, post_id, "reminder")
         if not registered:
             await callback.message.edit_text("Регистрация на это мероприятие уже закрыта.")
         else:
-            await self.context.db.delete_registration_flow(callback.from_user.id)
+            starts = format_local(event["starts_at"], self.context.settings.timezone)
             await callback.message.edit_text(
-                "Вы зарегистрированы. Мероприятие появилось в разделе «Мои мероприятия».",
-                reply_markup=registration_cancel_keyboard(post_id),
+                f"Вы зарегистрированы на мероприятие «{event_title(event)}».\n"
+                f"🗓 {starts} ({self.context.settings.timezone_name})",
+                reply_markup=manage_registration_keyboard(post_id),
             )
         await callback.answer()
 
@@ -814,9 +884,10 @@ class RegistrationHandlers:
                 await self._send_user_events(
                     callback.from_user.id, callback.message.edit_text
                 )
+                await callback.answer("Регистрация отменена")
             else:
                 await callback.message.edit_text("Регистрация отменена.")
-            await callback.answer()
+                await callback.answer()
         else:
             await callback.answer(
                 "Регистрация уже отменена или мероприятие началось", show_alert=True
@@ -832,18 +903,17 @@ class RegistrationHandlers:
         if await self.context.db.record_attendance(
             callback.from_user.id, post_id, attended
         ):
-            await callback.message.edit_text("Спасибо! Посещение отмечено.")
-            if attended and await self.context.db.feedback_enabled(callback.from_user.id):
-                try:
-                    await callback.message.answer(
-                        "Хотите оставить обратную связь?",
-                        reply_markup=feedback_offer_keyboard(post_id),
-                    )
-                except Exception:
-                    log.exception(
-                        "Could not send feedback offer: user_id=%s post_id=%s",
-                        callback.from_user.id, post_id,
-                    )
+            text = "Спасибо! Посещение отмечено."
+            markup = None
+            try:
+                offer_feedback = attended and await self.context.db.feedback_enabled(callback.from_user.id)
+            except Exception:
+                log.exception("Could not read feedback preference after attendance confirmation")
+                offer_feedback = False
+            if offer_feedback:
+                text += "\n\nХотите оставить обратную связь?"
+                markup = feedback_offer_keyboard(post_id)
+            await callback.message.edit_text(text, reply_markup=markup)
             await callback.answer()
         else:
             await callback.answer("Ответ уже неактуален", show_alert=True)
@@ -852,7 +922,7 @@ class RegistrationHandlers:
         if not callback.message or callback.message.chat.type != "private":
             await callback.answer("Откройте личные сообщения с ботом", show_alert=True)
             return
-        if await self.context.db.registration_flow(callback.from_user.id):
+        if await self._has_open_registration(callback.from_user.id):
             await callback.answer("Сначала завершите текущую регистрацию", show_alert=True)
             return
         if await self.context.db.profile_edit_flow(callback.from_user.id):
