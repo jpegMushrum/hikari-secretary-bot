@@ -356,6 +356,10 @@ class AccessAndPresentationTests(unittest.TestCase):
         self.assertIsNone(confirmation.kwargs["reply_markup"])
         callback.message.answer.assert_not_awaited()
 
+        db.record_attendance.return_value = False
+        asyncio.run(handlers.record_attendance(callback))
+        callback.message.edit_text.assert_awaited_with("Этот вопрос о посещении уже закрыт.")
+
     def test_feedback_offer_starts_event_feedback_flow(self) -> None:
         db = SimpleNamespace(begin_feedback_flow=AsyncMock(return_value=True))
         handlers = RegistrationHandlers(SimpleNamespace(db=db), None)

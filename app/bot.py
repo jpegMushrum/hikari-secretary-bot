@@ -11,11 +11,10 @@ from aiogram.types import (
     BotCommandScopeAllPrivateChats,
     BotCommandScopeChat,
     ErrorEvent,
-    MenuButtonCommands,
 )
 
 from .access import AdminAccess
-from .miniapp_menu import configure_personal_menus
+from .miniapp_menu import club_menu, configure_personal_menus
 from .backend import BackendClient, BackendDatabase, BackendError
 from .config import Settings
 from .handlers.core import CoreHandlers
@@ -150,7 +149,7 @@ class SecretaryBot:
         await self.bot.set_my_commands(
             user_commands, scope=BotCommandScopeAllPrivateChats()
         )
-        await self.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        await self.bot.set_chat_menu_button(menu_button=club_menu(self.settings))
         await configure_personal_menus(self.bot, self.settings)
         for admin_id in self.settings.admin_ids:
             try:

@@ -87,7 +87,7 @@ def user_menu_keyboard(show_admin_return: bool = False) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def admin_menu_keyboard(settings: Settings, publication_limit_reached: bool) -> InlineKeyboardMarkup:
+def admin_menu_keyboard(publication_limit_reached: bool) -> InlineKeyboardMarkup:
     rows = [
         [InlineKeyboardButton(
             text="Превышен лимит" if publication_limit_reached else "✍️ Создать публикацию",
@@ -97,14 +97,6 @@ def admin_menu_keyboard(settings: Settings, publication_limit_reached: bool) -> 
         [InlineKeyboardButton(text="🕒 Очередь публикаций", callback_data="admin_queue")],
         [InlineKeyboardButton(text="👤 Меню участника", callback_data="show_user_interface")],
     ]
-    if url := settings.miniapp_url:
-        rows.append([InlineKeyboardButton(
-            text="Панель клуба", web_app=WebAppInfo(url=f"{url}/admin/events")
-        )])
-    elif url := settings.local_miniapp_url:
-        rows.append([InlineKeyboardButton(
-            text="Скопировать ссылку на панель", copy_text={"text": f"{url}/admin/events"}
-        )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -127,7 +119,7 @@ def user_events_keyboard(
 ) -> InlineKeyboardMarkup:
     rows = []
     for event in events:
-        label, action = ("Управление записью", "manage") if event["registered"] else ("Записаться", "register_event")
+        label, action = ("Управление записью", "manage") if event["registered"] else ("Зарегистрироваться", "register_event")
         row = [InlineKeyboardButton(
             text=f"{label} · {event_title(event)[:38]}",
             callback_data=f"{action}:{event['post_id']}",

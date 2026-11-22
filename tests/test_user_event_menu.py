@@ -72,7 +72,7 @@ class UserEventMenuTests(unittest.TestCase):
         event_call = callback.message.edit_text.await_args
         self.assertIn("Японский разговорный клуб", event_call.args[0])
         self.assertIn("Запись открыта", event_call.args[0])
-        self.assertIn("Вы записаны", event_call.args[0])
+        self.assertIn("Вы зарегистрированы", event_call.args[0])
         self.assertNotIn("Страница", event_call.args[0])
         rows = event_call.kwargs["reply_markup"].inline_keyboard
         button, announcement = rows[0]
@@ -347,7 +347,7 @@ class UserEventMenuTests(unittest.TestCase):
         call = callback.message.edit_text.await_args
         self.assertIn("11.", call.args[0])
         self.assertNotIn("10.", call.args[0])
-        self.assertIn("Вы записаны", call.args[0])
+        self.assertIn("Вы зарегистрированы", call.args[0])
         actions = [button.callback_data for row in call.kwargs["reply_markup"].inline_keyboard for button in row]
         self.assertEqual(actions[:3], ["register_event:11", "manage:12", "register_event:13"])
         self.assertIn("my_events_page:0", actions)

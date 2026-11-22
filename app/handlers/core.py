@@ -66,7 +66,7 @@ class CoreHandlers:
         await send(
             "⚙️ Панель администратора\n\n"
             "Чтобы создать публикацию, отправьте или перешлите анонс.",
-            reply_markup=admin_menu_keyboard(self.context.settings, limit_reached),
+            reply_markup=admin_menu_keyboard(limit_reached),
         )
 
     async def retired_action(self, callback: CallbackQuery) -> None:

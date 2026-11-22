@@ -4,15 +4,21 @@ import logging
 from pathlib import Path
 
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import MenuButtonCommands, MenuButtonWebApp, WebAppInfo
+from aiogram.types import MenuButtonCommands, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 log = logging.getLogger(__name__)
 
 
-async def set_personal_menu(bot, settings, user_id):
+def club_menu(settings, *, admin=False):
     url = getattr(settings, 'miniapp_url', None)
-    button = (MenuButtonWebApp(text='Панель клуба', web_app=WebAppInfo(url=url + '/admin/events'))
-              if url and user_id in settings.admin_ids else MenuButtonCommands())
+    if not url:
+        return MenuButtonCommands()
+    path = '/admin/events' if admin else '/events'
+    return MenuButtonWebApp(text='Панель клуба', web_app=WebAppInfo(url=url + path))
+
+
+async def set_personal_menu(bot, settings, user_id):
+    button = club_menu(settings, admin=True) if user_id in settings.admin_ids else MenuButtonDefault()
     try:
         await bot.set_chat_menu_button(chat_id=user_id, menu_button=button)
         return True
@@ -22,7 +28,7 @@ async def set_personal_menu(bot, settings, user_id):
 
 
 async def configure_personal_menus(bot, settings):
-    # Remember recipients so removing an administrator also removes their button.
+    # Restore the participant menu for former administrators.
     media = getattr(settings, 'media_dir', None)
     path = Path(media).parent / 'miniapp-menu-admins.json' if media else None
     previous = set()

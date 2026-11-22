@@ -201,7 +201,7 @@ class RegistrationHandlers:
         lines = ["📅 Ближайшие мероприятия"]
         for index, event in enumerate(events, first + 1):
             starts = format_local(event["starts_at"], self.context.settings.timezone)
-            status = "✅ Вы записаны" if event["registered"] else "Запись открыта"
+            status = "✅ Вы зарегистрированы" if event["registered"] else "Запись открыта"
             lines.append(
                 f"\n{index}. {event_title(event)[:160]}\n"
                 f"   🗓 {starts} ({self.context.settings.timezone_name})\n   {status}"
@@ -249,7 +249,7 @@ class RegistrationHandlers:
         starts = format_local(event["starts_at"], self.context.settings.timezone)
         await callback.message.edit_text(
             f"{event_title(event)}\n🗓 {starts} ({self.context.settings.timezone_name})\n"
-            f"✅ Вы записаны\n🔔 Напоминание: {self._reminder_label(event)}",
+            f"✅ Вы зарегистрированы\n🔔 Напоминание: {self._reminder_label(event)}",
             reply_markup=registration_actions_keyboard(event["post_id"]),
         )
         await callback.answer()
@@ -748,7 +748,8 @@ class RegistrationHandlers:
             await callback.message.edit_text(text, reply_markup=markup)
             await callback.answer()
         else:
-            await callback.answer("Ответ уже неактуален", show_alert=True)
+            await callback.message.edit_text("Этот вопрос о посещении уже закрыт.")
+            await callback.answer()
 
     async def manual_feedback(self, callback: CallbackQuery) -> None:
         if not callback.message or callback.message.chat.type != "private":

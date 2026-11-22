@@ -61,21 +61,18 @@ class CoreHandlersTests(unittest.TestCase):
         )
 
     def test_admin_menu_exposes_primary_actions(self) -> None:
-        settings = self._context().settings
-        settings.miniapp_url = "https://club.example"
-        home = admin_menu_keyboard(settings, False)
+        home = admin_menu_keyboard(False)
         buttons = [button for row in home.inline_keyboard for button in row]
-        self.assertEqual([button.callback_data for button in buttons[:-1]], [
+        self.assertEqual([button.callback_data for button in buttons], [
             "admin_new_post", "admin_registrations", "admin_queue", "show_user_interface",
         ])
         self.assertIn("Очередь публикаций", buttons[2].text)
-        self.assertEqual(buttons[-1].web_app.url, "https://club.example/admin/events")
         queue = queue_cancel_keyboard(12)
         self.assertEqual([button.callback_data for row in queue.inline_keyboard for button in row],
                          ["cancel:12"])
 
     def test_publication_limit_keeps_button_but_changes_its_label(self) -> None:
-        markup = admin_menu_keyboard(self._context().settings, publication_limit_reached=True)
+        markup = admin_menu_keyboard(publication_limit_reached=True)
         button = markup.inline_keyboard[0][0]
         self.assertEqual(button.text, "Превышен лимит")
         self.assertEqual(button.callback_data, "admin_new_post")
