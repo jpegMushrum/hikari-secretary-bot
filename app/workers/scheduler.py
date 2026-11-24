@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from ..formatting import format_local
 from ..keyboards import attendance_keyboard, manage_registration_keyboard
@@ -93,12 +95,38 @@ class SchedulerWorker:
 
     async def _deliver_notification(self, notification: dict) -> None:
         try:
-            if notification["topic"] != "event.cancelled":
+            if notification["topic"] == "santa.notice":
+                path = notification["path"]
+                if path not in ("/santa", "/admin/santa"):
+                    raise ValueError("Invalid Santa notification route")
+                url = self.context.settings.miniapp_url
+                rows = []
+                profile_url = notification.get("profile_url")
+                if path == "/admin/santa" and isinstance(profile_url, str) and re.fullmatch(
+                    r"https://t\.me/[A-Za-z0-9_]{1,32}|tg://user\?id=[1-9][0-9]{0,18}", profile_url
+                ):
+                    rows.append([InlineKeyboardButton(text="Открыть профиль", url=profile_url)])
+                if url:
+                    rows.append([InlineKeyboardButton(text="Тайный Санта", web_app=WebAppInfo(url=url + path))])
+                markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+                recipient = int(notification["telegram_user_id"])
+                try:
+                    await self.context.bot.send_message(recipient, notification["text"], parse_mode=None, reply_markup=markup)
+                except TelegramBadRequest as error:
+                    profile_errors = ("BUTTON_USER_INVALID", "BUTTON_USER_PRIVACY_RESTRICTED", "USER_ID_INVALID")
+                    if (not rows or not (rows[0][0].url or "").startswith("tg://user?id=")
+                            or not any(code in error.message.upper() for code in profile_errors)):
+                        raise
+                    # Telegram can reject an ID-based profile button. Keep the admin alert deliverable.
+                    fallback = InlineKeyboardMarkup(inline_keyboard=rows[1:]) if rows[1:] else None
+                    await self.context.bot.send_message(recipient, notification["text"], parse_mode=None, reply_markup=fallback)
+            elif notification["topic"] == "event.cancelled":
+                await self.context.bot.send_message(
+                    int(notification["telegram_user_id"]),
+                    f"Мероприятие «{notification['title']}» отменено организаторами.",
+                )
+            else:
                 raise RuntimeError(f"Unsupported notification topic: {notification['topic']}")
-            await self.context.bot.send_message(
-                int(notification["telegram_user_id"]),
-                f"Мероприятие «{notification['title']}» отменено организаторами.",
-            )
             await self.context.db.notification_succeeded(int(notification["id"]))
         except Exception as exc:
             log.exception("Outbox notification %s failed", notification.get("id"))
