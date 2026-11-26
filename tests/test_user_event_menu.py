@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.methods import EditMessageText
 
 from app.handlers.registrations import RegistrationHandlers
 from app.keyboards import user_menu_keyboard
@@ -274,7 +276,7 @@ class UserEventMenuTests(unittest.TestCase):
                 "is_russian_citizen": 1,
                 "is_itmo_student": 0,
             }),
-            register=AsyncMock(return_value=True),
+            register=AsyncMock(return_value={"registered": True}),
             delete_registration_flow=AsyncMock(),
         )
         context = SimpleNamespace(
@@ -293,6 +295,20 @@ class UserEventMenuTests(unittest.TestCase):
         self.assertIn("Вы зарегистрированы", callback.message.edit_text.await_args.args[0])
         buttons = callback.message.edit_text.await_args.kwargs["reply_markup"].inline_keyboard
         self.assertEqual([row[0].callback_data for row in buttons], ["manage:7"])
+        callback.message.answer.assert_not_awaited()
+
+        db.register.return_value = {
+            "registered": True, "first_visit_admin_username": "club_admin",
+        }
+        callback.message.edit_text.side_effect = TelegramBadRequest(
+            method=EditMessageText(text="confirmation"), message="Bad Request: message is not modified",
+        )
+        asyncio.run(handlers.choose_reminder(callback))
+        callback.message.answer.assert_awaited_once_with(
+            "Перед первой встречей обязательно напишите администратору @club_admin в личные сообщения. "
+            "Для оформления пропуска понадобятся ваши персональные данные.\n\n"
+            "В дальнейшем при записи на встречу регистрация пройдёт автоматически. Повторно писать администратору не нужно.", parse_mode=None,
+        )
 
     def test_backend_rejects_elapsed_interval_but_registration_can_continue(self):
         event = {"post_id": 7, "registered": False, "starts_at": (datetime.now(timezone.utc) + timedelta(hours=3)).isoformat()}

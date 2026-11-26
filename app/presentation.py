@@ -28,6 +28,14 @@ def event_title(event: dict) -> str:
     return title or post_title(event.get("text") or "")
 
 
+def first_visit_notice(admin_username: str) -> str:
+    return (
+        f"Перед первой встречей обязательно напишите администратору @{admin_username} в личные сообщения. "
+        "Для оформления пропуска понадобятся ваши персональные данные.\n\n"
+        "В дальнейшем при записи на встречу регистрация пройдёт автоматически. Повторно писать администратору не нужно."
+    )
+
+
 def reminder_offset_label(minutes: int | None) -> str:
     if minutes is None:
         return "выключено"

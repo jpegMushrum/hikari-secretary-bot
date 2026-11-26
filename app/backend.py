@@ -319,9 +319,9 @@ class BackendDatabase:
 
     async def register(
         self, user_id: int, post_id: int, reminder_offset_minutes: int | None
-    ) -> bool:
+    ) -> dict:
         try:
-            await self.client.request(
+            return await self.client.request(
                 "POST",
                 f"/internal/bot/v1/events/{post_id}/registrations",
                 json={
@@ -329,12 +329,11 @@ class BackendDatabase:
                     "reminder_offset_minutes": reminder_offset_minutes,
                 },
             )
-            return True
         except BackendError as error:
             if error.code == "capacity_limit":
                 raise CapacityLimitReached(5, "активных мероприятий") from error
             if error.code == "event_unavailable":
-                return False
+                return {"registered": False}
             raise
 
     async def update_reminder(self, user_id: int, post_id: int, minutes: int | None) -> bool:

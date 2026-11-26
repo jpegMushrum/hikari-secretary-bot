@@ -9,7 +9,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from ..formatting import format_local
 from ..keyboards import attendance_keyboard, manage_registration_keyboard
-from ..presentation import event_title, friendly_delivery_error
+from ..presentation import event_title, first_visit_notice, friendly_delivery_error
 from ..publishers import TelegramPublisher
 from ..runtime import AppContext
 
@@ -120,6 +120,12 @@ class SchedulerWorker:
                     # Telegram can reject an ID-based profile button. Keep the admin alert deliverable.
                     fallback = InlineKeyboardMarkup(inline_keyboard=rows[1:]) if rows[1:] else None
                     await self.context.bot.send_message(recipient, notification["text"], parse_mode=None, reply_markup=fallback)
+            elif notification["topic"] == "registration.first_visit":
+                await self.context.bot.send_message(
+                    int(notification["telegram_user_id"]),
+                    first_visit_notice(notification["first_visit_admin_username"]),
+                    parse_mode=None,
+                )
             elif notification["topic"] == "event.cancelled":
                 await self.context.bot.send_message(
                     int(notification["telegram_user_id"]),

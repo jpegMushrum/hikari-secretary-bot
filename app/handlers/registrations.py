@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from aiogram import F, Router
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message, User
 
@@ -29,6 +30,7 @@ from ..keyboards import (
 from ..presentation import (
     admin_events_rich_message,
     event_title,
+    first_visit_notice,
     participants_rich_message,
     reminder_offset_label,
     telegram_identity_values,
@@ -676,7 +678,7 @@ class RegistrationHandlers:
             await callback.answer("Сначала заполните профиль", show_alert=True)
             return
         try:
-            registered = await self.context.db.register(user_id, post_id, offset or None)
+            registration = await self.context.db.register(user_id, post_id, offset or None)
         except BackendError as error:
             if error.code == "invalid_reminder":
                 await callback.message.edit_text(
@@ -694,15 +696,21 @@ class RegistrationHandlers:
                 return
             raise
         await self.context.db.delete_registration_flow(user_id, post_id, "reminder")
-        if not registered:
+        if not registration["registered"]:
             await callback.message.edit_text("Регистрация на это мероприятие уже закрыта.")
         else:
             starts = format_local(event["starts_at"], self.context.settings.timezone)
-            await callback.message.edit_text(
-                f"Вы зарегистрированы на мероприятие «{event_title(event)}».\n"
-                f"🗓 {starts} ({self.context.settings.timezone_name})",
-                reply_markup=manage_registration_keyboard(post_id),
-            )
+            try:
+                await callback.message.edit_text(
+                    f"Вы зарегистрированы на мероприятие «{event_title(event)}».\n"
+                    f"🗓 {starts} ({self.context.settings.timezone_name})",
+                    reply_markup=manage_registration_keyboard(post_id),
+                )
+            except TelegramBadRequest as error:
+                if "message is not modified" not in error.message:
+                    raise
+            if username := registration.get("first_visit_admin_username"):
+                await callback.message.answer(first_visit_notice(username), parse_mode=None)
         await callback.answer()
 
     async def unregister(self, callback: CallbackQuery) -> None:

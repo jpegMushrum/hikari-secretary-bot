@@ -22,6 +22,15 @@ class FakeClient:
 
 
 class BackendPublicationContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_registration_preserves_first_visit_contact(self):
+        from app.backend import BackendError
+        notice = {"registered": True, "first_visit_admin_username": "club_admin"}
+        client = FakeClient([notice, {"registered": True}, BackendError(409, "event_unavailable")])
+        database = BackendDatabase(client)
+        self.assertEqual(await database.register(12, 9, 60), notice)
+        self.assertEqual(await database.register(12, 9, 60), {"registered": True})
+        self.assertEqual(await database.register(12, 9, 60), {"registered": False})
+
     async def test_participant_event_and_reminder_contract(self):
         from app.backend import BackendError
         client = FakeClient([[], {"updated": True}, BackendError(409, "registration_unavailable"), None])
