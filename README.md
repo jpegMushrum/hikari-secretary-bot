@@ -1,6 +1,6 @@
 # Hikari Secretary · Telegram Bot
 
-![Версия 1.0.3 в разработке](https://img.shields.io/badge/version-v1.0.3%20dev-5865F2)
+![Версия 1.0.3](https://img.shields.io/badge/version-v1.0.3-5865F2)
 
 Telegram-компонент [платформы Hikari Secretary](https://github.com/jpegMushrum/hikari-secretary).
 Информация о клубе, возможностях платформы, версиях и запуске находится
