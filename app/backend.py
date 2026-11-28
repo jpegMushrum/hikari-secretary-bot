@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -52,6 +53,22 @@ class BackendClient:
                 raise BackendError(response.status, str(payload.get("error", "unknown")))
             return payload
 
+    async def upload_photo(self, data: bytes) -> str:
+        session = await self._get_session()
+        async with session.post("/internal/bot/v1/media", data=data, allow_redirects=False) as response:
+            if response.status != 201:
+                raise BackendError(response.status, "media_upload_failed")
+            return (await response.json())["path"]
+
+    async def read_photo(self, media_id: str) -> bytes:
+        if not re.fullmatch(r"[0-9a-f]{32}\.(jpg|png)", media_id):
+            raise ValueError("Invalid attachment identifier")
+        session = await self._get_session()
+        async with session.get(f"/internal/bot/v1/media/{media_id}", allow_redirects=False) as response:
+            if response.status != 200:
+                raise BackendError(response.status, "media_unavailable")
+            return await response.read()
+
     async def close(self) -> None:
         if self._session is not None:
             await self._session.close()
@@ -62,6 +79,12 @@ class BackendDatabase:
 
     def __init__(self, client: BackendClient):
         self.client = client
+
+    async def upload_photo(self, data: bytes) -> str:
+        return await self.client.upload_photo(data)
+
+    async def read_photo(self, media_id: str) -> bytes:
+        return await self.client.read_photo(media_id)
 
     async def initialize(self) -> None:
         await self.client.request("POST", "/internal/bot/v1/deliveries/recover")
@@ -491,8 +514,17 @@ class BackendDatabase:
             return None
         return Delivery(id=int(result["id"]), post_id=int(result["publication_id"]), creator_id=int(result["creator_telegram_id"]), target_key=result["target_key"], target_name=result["target_name"], destination=result["destination"], message_thread_id=result.get("message_thread_id"), text=result["text"], entities=result.get("entities") or [], rich_message=result.get("rich_message"), media_paths=result.get("media_paths") or [], attempts=int(result["attempts"]), event_enabled=bool(result.get("event_enabled")))
 
-    async def delivery_succeeded(self, delivery_id: int, external_id: str) -> None:
-        await self.client.request("POST", f"/internal/bot/v1/deliveries/{delivery_id}/succeeded", json={"external_id": external_id})
+    async def claim_repost(self) -> dict | None:
+        return await self.client.request("POST", "/internal/bot/v1/reposts/claim")
+
+    async def finish_repost(self, job: dict, status: str, *, reason: str = "", message_ids: list[int] | None = None, retry_seconds: int = 0) -> None:
+        await self.client.request("POST", f"/internal/bot/v1/reposts/{job['id']}/result", json={
+            "attempt": job["attempts"], "status": status, "reason": reason,
+            "message_ids": message_ids or [], "retry_seconds": retry_seconds,
+        })
+
+    async def delivery_succeeded(self, delivery_id: int, external_id: str, message_ids: list[int] | None = None) -> None:
+        await self.client.request("POST", f"/internal/bot/v1/deliveries/{delivery_id}/succeeded", json={"external_id": external_id, "message_ids": message_ids or []})
 
     async def delivery_failed(self, delivery_id: int, error: str, max_attempts: int) -> None:
         await self.client.request("POST", f"/internal/bot/v1/deliveries/{delivery_id}/failed", json={"reason": error, "max_attempts": max_attempts})

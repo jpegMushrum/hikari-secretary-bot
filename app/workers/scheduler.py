@@ -12,6 +12,7 @@ from ..keyboards import attendance_keyboard, manage_registration_keyboard
 from ..presentation import event_title, first_visit_notice, friendly_delivery_error
 from ..publishers import TelegramPublisher
 from ..runtime import AppContext
+from .reposts import deliver_repost
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ class SchedulerWorker:
 
     def __init__(self, context: AppContext):
         self.context = context
-        self.publisher = TelegramPublisher(context.bot)
+        self.publisher = TelegramPublisher(context.bot, lambda media_id: context.db.read_photo(media_id))
 
     async def run(self) -> None:
         while True:
@@ -29,6 +30,10 @@ class SchedulerWorker:
                 delivery = await self.context.db.claim_due()
                 if delivery:
                     await self._deliver(delivery)
+                    continue
+                repost = await self.context.db.claim_repost()
+                if repost:
+                    await deliver_repost(self.context, repost)
                     continue
                 notification = await self.context.db.claim_notification()
                 if notification:
@@ -60,8 +65,9 @@ class SchedulerWorker:
                 registration_url = (
                     f"https://t.me/{self.context.bot_username}?start=event_{delivery.post_id}"
                 )
-            external_id = await self.publisher.publish(delivery, registration_url)
-            await self.context.db.delivery_succeeded(delivery.id, external_id)
+            message_ids: list[int] = []
+            external_id = await self.publisher.publish(delivery, registration_url, message_ids=message_ids)
+            await self.context.db.delivery_succeeded(delivery.id, external_id, message_ids)
             mark_event_published = getattr(self.context.db, "mark_event_published", None)
             if delivery.event_enabled and mark_event_published is not None:
                 await mark_event_published(delivery.post_id)

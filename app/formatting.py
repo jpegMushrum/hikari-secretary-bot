@@ -56,13 +56,14 @@ def rich_message_to_json(message: RichMessage | None) -> dict | None:
 
 
 def rich_message_from_json(
-    item: dict, registration_url: str | None = None
+    item: dict, registration_url: str | None = None, *, forwardable_link: bool = False
 ) -> InputRichMessage:
     converted = _convert_rich_media(item)
     if registration_url:
         _remove_registration_buttons(converted)
         converted["blocks"] = [
             *converted.get("blocks", []),
+            *([{"type": "paragraph", "text": registration_url}] if forwardable_link else []),
             {
                 "type": "buttons",
                 "buttons": [

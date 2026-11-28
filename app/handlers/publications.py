@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import uuid
+from io import BytesIO
 from datetime import datetime, timezone
 
 from aiogram import F, Router
@@ -28,7 +28,7 @@ from ..formatting import (
     rich_photos,
 )
 from ..keyboards import draft_keyboard, queue_cancel_keyboard
-from ..presentation import remove_media
+from ..backend import BackendError
 from ..publishers import send_publication_content
 from ..runtime import AlbumBuffer, AppContext, EventSetup
 from ..services.publications import PublicationService
@@ -73,16 +73,26 @@ class PublicationHandlers:
 
     async def _send_queue(self, send) -> None:
         rows = await self.context.db.queue()
+        repost_button = None
+        path = "/admin/events/drafts?view=reposts"
+        if url := getattr(self.context.settings, "miniapp_url", None):
+            repost_button = InlineKeyboardButton(text="Очередь репостов", web_app=WebAppInfo(url=url + path))
+        elif url := getattr(self.context.settings, "local_miniapp_url", None):
+            repost_button = InlineKeyboardButton(text="Скопировать ссылку на очередь репостов", copy_text=CopyTextButton(text=url + path))
         if not rows:
-            await send("Очередь пуста.")
+            markup = InlineKeyboardMarkup(inline_keyboard=[[repost_button]]) if repost_button else None
+            await send("В очереди нет оригиналов публикаций.", reply_markup=markup)
             return
         for row in rows:
+            markup = queue_cancel_keyboard(row["id"])
+            if repost_button and row is rows[-1]:
+                markup.inline_keyboard.append([repost_button])
             await send(
                 f"Публикация #{row['id']}\n"
                 f"Время: {format_local(row['scheduled_at'], self.context.settings.timezone)} "
                 f"({self.context.settings.timezone_name})\n"
                 f"Цели: {row['targets']}",
-                reply_markup=queue_cancel_keyboard(row["id"]),
+                reply_markup=markup,
             )
 
     async def content(self, message: Message) -> None:
@@ -219,11 +229,10 @@ class PublicationHandlers:
         except asyncio.CancelledError:
             return
 
-    async def _download_photo(self, message: Message) -> str:
-        photo = message.photo[-1]
-        path = self.context.settings.media_dir / f"{uuid.uuid4().hex}.jpg"
-        await self.context.bot.download(photo, destination=path)
-        return str(path)
+    async def _download_photo(self, photo) -> bytes:
+        with BytesIO() as buffer:
+            await self.context.bot.download(photo, destination=buffer)
+            return buffer.getvalue()
 
     async def _create_draft(self, messages: list[Message]) -> None:
         lead = next(
@@ -233,21 +242,22 @@ class PublicationHandlers:
         rich_message = rich_message_to_json(lead.rich_message)
         text = rich_message_preview(rich_message) if rich_message else (lead.text or lead.caption or "")
         entities = [] if rich_message else entities_to_json(lead.entities or lead.caption_entities)
-        media_paths = [await self._download_photo(item) for item in messages if item.photo]
+        media_paths = []
         if rich_message:
-            # Original rich_message (including Telegram file IDs) stays untouched.
-            # These files are preview assets; rich delivery still uses sendRichMessage.
-            media_paths = []
-            try:
-                for photo in rich_photos(rich_message):
-                    path = self.context.settings.media_dir / f"{uuid.uuid4().hex}.jpg"
-                    media_paths.append(str(path))
-                    await self.context.bot.download(photo["file_id"], destination=path)
-            except Exception:
-                # A preview download must not break the established Telegram flow.
-                remove_media(media_paths)
-                media_paths = []
-                log.warning("Rich photo preview unavailable; original content retained")
+            for photo in rich_photos(rich_message):
+                try:
+                    data = await self._download_photo(photo["file_id"])
+                except Exception:
+                    # Telegram still has the original rich message when its preview is unavailable.
+                    log.warning("Rich photo preview unavailable; original content retained")
+                    media_paths = []
+                    break
+                media_paths.append(await self.context.db.upload_photo(data))
+        else:
+            for item in messages:
+                if item.photo:
+                    data = await self._download_photo(item.photo[-1])
+                    media_paths.append(await self.context.db.upload_photo(data))
         post_id = await self.service.create_draft(
             lead.from_user.id, text, entities, media_paths, rich_message
         )
@@ -314,8 +324,9 @@ class PublicationHandlers:
             await send_publication_content(
                 self.context.bot, message.chat.id, text=post["text"], entities=post["entities"] or [],
                 rich_message=post["rich_message"], media_paths=post["media_paths"] or [],
+                read_photo=lambda media_id: self.context.db.read_photo(media_id),
             )
-        except (TelegramBadRequest, TelegramNetworkError, OSError):
+        except (TelegramBadRequest, TelegramNetworkError, BackendError, OSError):
             log.warning("Could not deliver preview for draft %s", post_id)
             await message.edit_text(
                 "Предпросмотр недоступен.\n\n" + settings_text, reply_markup=settings_markup,
