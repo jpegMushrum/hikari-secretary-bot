@@ -27,6 +27,7 @@ class Delivery:
     media_paths: list[str]
     attempts: int
     event_enabled: bool = False
+    delivery_mode: str = "separate"
 
 
 @dataclass(slots=True)

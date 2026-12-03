@@ -489,9 +489,16 @@ class BackendDatabase:
     async def toggle_delivery(self, post_id: int, target_key: str, target_name: str, destination: str, message_thread_id: int | None) -> None:
         await self.client.request("POST", f"/internal/bot/v1/publications/{post_id}/targets/toggle", json={"key": target_key, "name": target_name, "destination": destination, "message_thread_id": message_thread_id})
 
-    async def schedule(self, post_id: int, when: datetime) -> bool:
+    async def set_delivery_mode(self, post_id: int, mode: str, administrator_id: int) -> None:
+        await self.client.request("PUT", f"/internal/bot/v1/publications/{post_id}/delivery-mode",
+                                  json={"delivery_mode": mode, "administrator_id": administrator_id})
+
+    async def schedule(self, post_id: int, when: datetime, *, private_recipient_id: int | None = None) -> bool:
+        body = {"scheduled_at": when.astimezone(timezone.utc).isoformat()}
+        if private_recipient_id is not None:
+            body.update(expected_delivery_mode="admin_dm", administrator_id=private_recipient_id)
         try:
-            result = await self.client.request("POST", f"/internal/bot/v1/publications/{post_id}/schedule", json={"scheduled_at": when.astimezone(timezone.utc).isoformat()})
+            result = await self.client.request("POST", f"/internal/bot/v1/publications/{post_id}/schedule", json=body)
         except BackendError as error:
             if error.code == "capacity_limit":
                 raise CapacityLimitReached(5, "публикаций в очереди") from error
@@ -512,7 +519,7 @@ class BackendDatabase:
         result = await self.client.request("POST", "/internal/bot/v1/deliveries/claim")
         if result is None:
             return None
-        return Delivery(id=int(result["id"]), post_id=int(result["publication_id"]), creator_id=int(result["creator_telegram_id"]), target_key=result["target_key"], target_name=result["target_name"], destination=result["destination"], message_thread_id=result.get("message_thread_id"), text=result["text"], entities=result.get("entities") or [], rich_message=result.get("rich_message"), media_paths=result.get("media_paths") or [], attempts=int(result["attempts"]), event_enabled=bool(result.get("event_enabled")))
+        return Delivery(id=int(result["id"]), post_id=int(result["publication_id"]), creator_id=int(result["creator_telegram_id"]), target_key=result["target_key"], target_name=result["target_name"], destination=result["destination"], message_thread_id=result.get("message_thread_id"), text=result["text"], entities=result.get("entities") or [], rich_message=result.get("rich_message"), media_paths=result.get("media_paths") or [], attempts=int(result["attempts"]), event_enabled=bool(result.get("event_enabled")), delivery_mode=result.get("delivery_mode", "separate"))
 
     async def claim_repost(self) -> dict | None:
         return await self.client.request("POST", "/internal/bot/v1/reposts/claim")

@@ -12,30 +12,39 @@ def draft_keyboard(
     settings: Settings,
     event_enabled: bool = False,
     event_limit_reached: bool = False,
+    private_delivery: bool = False,
+    other_recipient: bool = False,
 ) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if url := getattr(settings, "miniapp_url", None):
         rows.append([InlineKeyboardButton(text="Продолжить в панели", web_app=WebAppInfo(url=f"{url}/admin/publications/{post_id}"))])
-    for target in settings.targets:
-        mark = "✅" if target.key in selected else "⬜"
-        rows.append([InlineKeyboardButton(
-            text=f"{mark} {target.name}", callback_data=f"target:{post_id}:{target.index}"
-        )])
+    if private_delivery:
+        if settings.targets:
+            rows.append([InlineKeyboardButton(text="Выбрать площадки", callback_data=f"mode:{post_id}:separate")])
+    else:
+        rows.append([InlineKeyboardButton(text="Отправить в личный чат", callback_data=f"mode:{post_id}:admin_dm")])
+        for target in settings.targets:
+            mark = "✅" if target.key in selected else "⬜"
+            rows.append([InlineKeyboardButton(
+                text=f"{mark} {target.name}", callback_data=f"target:{post_id}:{target.index}"
+            )])
     event_mark = "✅" if event_enabled else "⬜"
     event_text = (
         "Превышен лимит"
         if event_limit_reached and not event_enabled
         else f"{event_mark} Регистрация на мероприятие"
     )
-    rows.extend([
-        [InlineKeyboardButton(
-            text=event_text,
-            callback_data=f"event:{post_id}",
-        )],
-        [InlineKeyboardButton(text="🚀 Опубликовать сейчас", callback_data=f"now:{post_id}")],
-        [InlineKeyboardButton(text="🕒 Запланировать", callback_data=f"schedule:{post_id}")],
-        [InlineKeyboardButton(text="✖ Отменить", callback_data=f"cancel:{post_id}")],
-    ])
+    rows.append([InlineKeyboardButton(text=event_text, callback_data=f"event:{post_id}")])
+    if other_recipient:
+        rows.append([InlineKeyboardButton(text="Выбрать меня получателем", callback_data=f"mode:{post_id}:admin_dm")])
+    else:
+        rows.extend([
+            [InlineKeyboardButton(text="Отправить мне сейчас" if private_delivery else "🚀 Опубликовать сейчас",
+                                  callback_data=f"dm_now:{post_id}" if private_delivery else f"now:{post_id}")],
+            [InlineKeyboardButton(text="🕒 Запланировать",
+                                  callback_data=f"dm_schedule:{post_id}" if private_delivery else f"schedule:{post_id}")],
+        ])
+    rows.append([InlineKeyboardButton(text="✖ Отменить", callback_data=f"cancel:{post_id}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

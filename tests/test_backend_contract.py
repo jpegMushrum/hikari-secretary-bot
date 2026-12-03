@@ -22,6 +22,15 @@ class FakeClient:
 
 
 class BackendPublicationContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_private_schedule_pins_the_mode_and_recipient(self):
+        client = FakeClient([{"scheduled": True}])
+        database = BackendDatabase(client)
+        when = datetime(2026, 12, 3, tzinfo=timezone.utc)
+        self.assertTrue(await database.schedule(7, when, private_recipient_id=100))
+        self.assertEqual(client.calls, [("POST", "/internal/bot/v1/publications/7/schedule", {
+            "json": {"scheduled_at": when.isoformat(), "expected_delivery_mode": "admin_dm", "administrator_id": 100}
+        })])
+
     async def test_registration_preserves_first_visit_contact(self):
         from app.backend import BackendError
         notice = {"registered": True, "first_visit_admin_username": "club_admin"}

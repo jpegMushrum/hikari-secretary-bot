@@ -55,9 +55,10 @@ class PublicationHandlers:
         router.callback_query.register(self.queue_button, F.data == "admin_queue")
         router.callback_query.register(self.continue_in_chat, F.data.startswith("draft_chat:"))
         router.callback_query.register(self.toggle_target, F.data.startswith("target:"))
+        router.callback_query.register(self.set_delivery_mode, F.data.startswith("mode:"))
         router.callback_query.register(self.toggle_event, F.data.startswith("event:"))
-        router.callback_query.register(self.publish_now, F.data.startswith("now:"))
-        router.callback_query.register(self.ask_schedule, F.data.startswith("schedule:"))
+        router.callback_query.register(self.publish_now, F.data.startswith("now:") | F.data.startswith("dm_now:"))
+        router.callback_query.register(self.ask_schedule, F.data.startswith("schedule:") | F.data.startswith("dm_schedule:"))
         router.callback_query.register(self.cancel, F.data.startswith("cancel:"))
 
     async def queue(self, message: Message) -> None:
@@ -188,7 +189,7 @@ class PublicationHandlers:
             await message.answer("Черновик уже закрыт.")
 
     async def _handle_schedule_time(self, message: Message) -> None:
-        post_id = self.context.state.awaiting_schedule[message.from_user.id]
+        post_id, private_delivery = self.context.state.awaiting_schedule[message.from_user.id]
         log.info("Post schedule input: admin_id=%s post_id=%s", message.from_user.id, post_id)
         try:
             when = parse_schedule(message.text, self.context.settings.timezone)
@@ -202,12 +203,21 @@ class PublicationHandlers:
                 await message.answer("Публикация должна выйти раньше начала мероприятия.")
                 return
         try:
-            scheduled = await self.service.schedule(post_id, when)
+            scheduled = await self.service.schedule(
+                post_id, when, private_recipient_id=message.from_user.id if private_delivery else None,
+            )
         except CapacityLimitReached:
             await message.answer(
                 "Превышен лимит: в очереди уже пять публикаций. "
                 "Отмените или дождитесь отправки одной из них."
             )
+            return
+        except BackendError as error:
+            if error.status != 409:
+                raise
+            self.context.state.awaiting_schedule.pop(message.from_user.id, None)
+            await message.answer("Настройки черновика изменились. Проверьте получателя.")
+            await self.show_draft(message.chat.id, post_id)
             return
         if scheduled:
             self.context.state.awaiting_schedule.pop(message.from_user.id, None)
@@ -308,7 +318,7 @@ class PublicationHandlers:
             return
         message = callback.message
         await callback.answer()
-        settings_text, settings_markup = await self._draft_controls(post_id, post)
+        settings_text, settings_markup = await self._draft_controls(post_id, post, message.chat.id)
         _, choice_markup = self.draft_choice(post_id)
         try:
             await message.edit_text(
@@ -343,7 +353,7 @@ class PublicationHandlers:
         except TelegramBadRequest:
             log.info("Could not remove handoff message for draft %s", post_id)
 
-    async def _draft_controls(self, post_id: int, post: dict) -> tuple[str, InlineKeyboardMarkup]:
+    async def _draft_controls(self, post_id: int, post: dict, chat_id: int) -> tuple[str, InlineKeyboardMarkup]:
         selected = {item["target_key"] for item in post["deliveries"]}
         if post["event"]:
             event_status = (
@@ -354,7 +364,12 @@ class PublicationHandlers:
             )
         else:
             event_status = "выключена"
-        body = f"Настройки поста #{post_id}\n\nРегистрация: {event_status}\nВыберите площадки для публикации."
+        private_delivery = post.get("delivery_mode") == "admin_dm"
+        other_recipient = private_delivery and chat_id > 0 and not any(
+            str(item.get("destination")) == str(chat_id) for item in post["deliveries"]
+        )
+        destination = "Готовый пост придёт в личный чат." if private_delivery else "Выберите площадки для публикации."
+        body = f"Настройки поста #{post_id}\n\nРегистрация: {event_status}\n{destination}"
         if not post["event"]:
             body += " Чтобы создать мероприятие, включите регистрацию."
         event_limit_reached = (
@@ -366,6 +381,8 @@ class PublicationHandlers:
             self.context.settings,
             bool(post["event"]),
             event_limit_reached,
+            private_delivery,
+            other_recipient,
         )
         return body, markup
 
@@ -373,11 +390,33 @@ class PublicationHandlers:
         post = await self.context.db.post(post_id)
         if not post or post["status"] != "draft":
             return
-        body, markup = await self._draft_controls(post_id, post)
+        body, markup = await self._draft_controls(post_id, post, chat_id)
         if edit:
-            await edit.edit_text(body, reply_markup=markup)
+            try:
+                await edit.edit_text(body, reply_markup=markup)
+            except TelegramBadRequest as error:
+                if "message is not modified" not in error.message:
+                    raise
         else:
             await self.context.bot.send_message(chat_id, body, reply_markup=markup)
+
+    async def set_delivery_mode(self, callback: CallbackQuery) -> None:
+        if not await self.access.guard_callback(callback):
+            return
+        _, post_raw, mode = callback.data.split(":")
+        post_id = int(post_raw)
+        if mode not in {"separate", "admin_dm"}:
+            await callback.answer("Неизвестный режим", show_alert=True)
+            return
+        try:
+            await self.context.db.set_delivery_mode(post_id, mode, callback.from_user.id)
+        except BackendError as error:
+            if error.status not in {404, 409}:
+                raise
+            await callback.answer("Черновик уже закрыт", show_alert=True)
+            return
+        await self.show_draft(callback.message.chat.id, post_id, callback.message)
+        await callback.answer()
 
     async def toggle_target(self, callback: CallbackQuery) -> None:
         if not await self.access.guard_callback(callback):
@@ -388,8 +427,18 @@ class PublicationHandlers:
         if not post or post["status"] != "draft":
             await callback.answer("Черновик уже закрыт", show_alert=True)
             return
+        if post.get("delivery_mode") == "admin_dm":
+            await callback.answer("Сначала нажмите «Выбрать площадки»", show_alert=True)
+            return
         target = self.context.settings.targets[index]
-        await self.service.toggle_target(post_id, target)
+        try:
+            await self.service.toggle_target(post_id, target)
+        except BackendError as error:
+            if error.status != 409:
+                raise
+            await callback.answer("Настройки черновика изменились. Проверьте получателя.", show_alert=True)
+            await self.show_draft(callback.message.chat.id, post_id, callback.message)
+            return
         await self.show_draft(callback.message.chat.id, post_id, callback.message)
         await callback.answer()
 
@@ -432,13 +481,23 @@ class PublicationHandlers:
             if starts_at <= datetime.now(timezone.utc):
                 await callback.answer("Мероприятие уже началось", show_alert=True)
                 return
+        private_delivery = callback.data.startswith("dm_now:")
         try:
-            scheduled = await self.service.schedule(post_id, datetime.now(timezone.utc))
+            scheduled = await self.service.schedule(
+                post_id, datetime.now(timezone.utc),
+                private_recipient_id=callback.from_user.id if private_delivery else None,
+            )
         except CapacityLimitReached:
             await callback.answer(
                 "Превышен лимит: в очереди уже пять публикаций.",
                 show_alert=True,
             )
+            return
+        except BackendError as error:
+            if error.status != 409:
+                raise
+            await callback.answer("Настройки черновика изменились. Проверьте получателя.", show_alert=True)
+            await self.show_draft(callback.message.chat.id, post_id, callback.message)
             return
         if scheduled:
             self.context.state.awaiting_event.pop(callback.from_user.id, None)
@@ -461,7 +520,7 @@ class PublicationHandlers:
             )
             return
         self.context.state.awaiting_event.pop(callback.from_user.id, None)
-        self.context.state.awaiting_schedule[callback.from_user.id] = post_id
+        self.context.state.awaiting_schedule[callback.from_user.id] = (post_id, callback.data.startswith("dm_schedule:"))
         await callback.message.answer(
             f"Введите дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ. "
             f"Часовой пояс: {self.context.settings.timezone_name}."

@@ -27,7 +27,7 @@ class EventSetup:
 @dataclass(slots=True)
 class RuntimeState:
     albums: dict[tuple[int, str], AlbumBuffer] = field(default_factory=dict)
-    awaiting_schedule: dict[int, int] = field(default_factory=dict)
+    awaiting_schedule: dict[int, tuple[int, bool]] = field(default_factory=dict)
     awaiting_event: dict[int, EventSetup] = field(default_factory=dict)
 
 

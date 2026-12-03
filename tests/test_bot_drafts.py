@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.methods import EditMessageReplyMarkup
+from app.backend import BackendError
+from app.runtime import RuntimeState
 
 from app.handlers.publications import PublicationHandlers
 from app.publishers import send_publication_content
@@ -54,8 +56,59 @@ class DraftDisplayTests(unittest.TestCase):
             button.callback_data for row in controls.kwargs["reply_markup"].inline_keyboard
             for button in row
         }
-        self.assertEqual(actions, {"event:42", "now:42", "schedule:42", "cancel:42"})
+        self.assertEqual(actions, {"mode:42:admin_dm", "event:42", "now:42", "schedule:42", "cancel:42"})
         self.callback.message.delete.assert_awaited_once()
+
+    def test_private_draft_offers_send_to_me_without_public_targets(self):
+        self.context.settings.targets = (SimpleNamespace(index=0, key="club", name="Клуб"),)
+        self.post.update(delivery_mode="admin_dm", deliveries=[{"target_key": "admin_dm", "destination": "100"}])
+        text, keyboard = asyncio.run(self.handlers._draft_controls(42, self.post, 100))
+        buttons = {b.text: b.callback_data for row in keyboard.inline_keyboard for b in row}
+        self.assertIn("личный чат", text)
+        self.assertEqual(buttons["Отправить мне сейчас"], "dm_now:42")
+        self.assertEqual(buttons["🕒 Запланировать"], "dm_schedule:42")
+        self.assertEqual(buttons["Выбрать площадки"], "mode:42:separate")
+        self.assertNotIn("target:42:0", buttons.values())
+
+    def test_stale_private_send_never_retries_with_a_public_destination(self):
+        self.callback.from_user = SimpleNamespace(id=100)
+        self.callback.data = "dm_now:42"
+        self.context.db.schedule = AsyncMock(side_effect=BackendError(409, "invalid_state"))
+        asyncio.run(self.handlers.publish_now(self.callback))
+        self.context.db.schedule.assert_awaited_once()
+        self.assertEqual(self.context.db.schedule.await_args.kwargs, {"private_recipient_id": 100})
+        self.assertIn("Проверьте получателя", self.callback.answer.await_args.args[0])
+
+    def test_timed_private_send_checks_original_intent_after_draft_change(self):
+        self.context.state = RuntimeState()
+        self.callback.from_user = SimpleNamespace(id=100)
+        self.callback.data = "dm_schedule:42"
+        self.callback.message.answer = AsyncMock()
+        self.context.settings.timezone_name = "Europe/Moscow"
+        self.post["deliveries"] = [{"target_key": "admin_dm"}]
+        self.context.db.pending_posts_limit_reached = AsyncMock(return_value=False)
+        self.context.db.schedule = AsyncMock(side_effect=BackendError(409, "invalid_state"))
+        asyncio.run(self.handlers.ask_schedule(self.callback))
+        self.post["deliveries"] = [{"target_key": "public"}]
+        message = SimpleNamespace(from_user=self.callback.from_user, chat=self.callback.message.chat,
+                                  text="01.01.2099 12:00", answer=AsyncMock())
+        asyncio.run(self.handlers._handle_schedule_time(message))
+        self.context.db.schedule.assert_awaited_once()
+        self.assertEqual(self.context.db.schedule.await_args.kwargs, {"private_recipient_id": 100})
+        self.assertNotIn(100, self.context.state.awaiting_schedule)
+
+    def test_stale_channel_button_refreshes_personal_draft_without_retry(self):
+        self.callback.data = "now:42"
+        self.post.update(delivery_mode="admin_dm", deliveries=[{"target_key": "admin_dm"}])
+        self.context.db.schedule = AsyncMock(side_effect=BackendError(409, "invalid_state"))
+        asyncio.run(self.handlers.publish_now(self.callback))
+        self.context.db.schedule.assert_awaited_once()
+        self.assertIn("Проверьте получателя", self.callback.answer.await_args.args[0])
+        self.assertIn("личный чат", self.callback.message.edit_text.await_args.args[0])
+        markup = self.callback.message.edit_text.await_args.kwargs["reply_markup"]
+        actions = {b.text: b.callback_data for row in markup.inline_keyboard for b in row}
+        self.assertEqual(actions["Выбрать меня получателем"], "mode:42:admin_dm")
+        self.assertNotIn("Отправить мне сейчас", actions)
 
     def test_stay_in_chat_echoes_rich_message_before_settings(self):
         self.post["rich_message"] = {"blocks": [{"type": "heading", "text": "Лекция", "size": 2}]}

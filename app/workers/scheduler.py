@@ -75,10 +75,11 @@ class SchedulerWorker:
                 "Delivery succeeded: delivery_id=%s post_id=%s external_id=%s",
                 delivery.id, delivery.post_id, external_id,
             )
-            await self._notify_admin(
-                delivery.creator_id,
-                f"✅ Публикация #{delivery.post_id}: «{delivery.target_name}» — опубликовано.",
-            )
+            if delivery.delivery_mode != "admin_dm":
+                await self._notify_admin(
+                    delivery.creator_id,
+                    f"✅ Публикация #{delivery.post_id}: «{delivery.target_name}» — опубликовано.",
+                )
         except Exception as exc:
             log.exception("Delivery %s failed", delivery.id)
             permanent = isinstance(exc, (TelegramBadRequest, TelegramForbiddenError))

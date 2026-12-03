@@ -4,10 +4,10 @@ import logging
 from collections.abc import Awaitable, Callable
 
 from aiogram import Bot
-from aiogram.types import BufferedInputFile, FSInputFile, InputMediaPhoto
+from aiogram.types import BufferedInputFile, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto
 
 from .contracts import Delivery
-from .formatting import entities_from_json, rich_message_from_json
+from .formatting import REGISTRATION_LABEL, entities_from_json, rich_message_from_json
 
 
 log = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ async def send_publication_content(
     message_thread_id: int | None = None,
     registration_url: str | None = None,
     message_ids: list[int] | None = None,
+    private_delivery: bool = False,
 ) -> str:
     def remember(message_id: int) -> str:
         if message_ids is not None:
@@ -33,13 +34,18 @@ async def send_publication_content(
 
     if rich_message:
         message = await bot.send_rich_message(
-            chat_id, rich_message_from_json(rich_message, registration_url, forwardable_link=message_ids is not None),
+            chat_id, rich_message_from_json(rich_message, registration_url),
             message_thread_id=message_thread_id,
         )
         return remember(message.message_id)
 
     link_message = None
+    button = {}
     if registration_url:
+        if private_delivery:
+            button["reply_markup"] = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text=REGISTRATION_LABEL, url=registration_url, style="success")
+            ]])
         separator = "\n\n" if text else ""
         suffix = f"Регистрация: {registration_url}"
         combined = f"{text}{separator}{suffix}"
@@ -50,7 +56,7 @@ async def send_publication_content(
     formatting = entities_from_json(entities) or None
     if not media_paths:
         message = await bot.send_message(
-            chat_id, text, entities=formatting, message_thread_id=message_thread_id,
+            chat_id, text, entities=formatting, message_thread_id=message_thread_id, **button,
         )
         first_id = remember(message.message_id)
         if link_message:
@@ -71,14 +77,14 @@ async def send_publication_content(
     if len(media_paths) == 1 and len(text.encode("utf-16-le")) // 2 <= 1024:
         message = await bot.send_photo(
             chat_id, photos[0], caption=text or None,
-            caption_entities=formatting, message_thread_id=message_thread_id,
+            caption_entities=formatting, message_thread_id=message_thread_id, **button,
         )
         return remember(message.message_id)
 
     text_message_id = None
     if text:
         message = await bot.send_message(
-            chat_id, text, entities=formatting, message_thread_id=message_thread_id,
+            chat_id, text, entities=formatting, message_thread_id=message_thread_id, **button,
         )
         text_message_id = message.message_id
         remember(text_message_id)
@@ -106,9 +112,9 @@ class TelegramPublisher:
     async def publish(self, delivery: Delivery, registration_url: str | None = None, *, message_ids: list[int] | None = None) -> str:
         chat_id: int | str = int(delivery.destination) if delivery.destination.lstrip("-").isdigit() else delivery.destination
         log.info(
-            "Telegram publish started: delivery_id=%s post_id=%s target=%s destination=%s "
+            "Telegram publish started: delivery_id=%s post_id=%s target=%s "
             "thread_id=%s text_len=%s media_count=%s entities=%s registration=%s",
-            delivery.id, delivery.post_id, delivery.target_key, delivery.destination,
+            delivery.id, delivery.post_id, delivery.target_key,
             delivery.message_thread_id, len(delivery.text), len(delivery.media_paths),
             [item.get("type") for item in delivery.entities], registration_url is not None,
         )
@@ -117,6 +123,7 @@ class TelegramPublisher:
             rich_message=delivery.rich_message, media_paths=delivery.media_paths, read_photo=self.read_photo,
             message_thread_id=delivery.message_thread_id, registration_url=registration_url,
             message_ids=message_ids,
+            private_delivery=delivery.delivery_mode == "admin_dm",
         )
         log.info(
             "Telegram publish completed: delivery_id=%s message_id=%s",

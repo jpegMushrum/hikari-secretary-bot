@@ -34,8 +34,8 @@ class PublicationService:
             target.message_thread_id,
         )
 
-    async def schedule(self, post_id: int, when: datetime) -> bool:
-        return await self.db.schedule(post_id, when)
+    async def schedule(self, post_id: int, when: datetime, *, private_recipient_id: int | None = None) -> bool:
+        return await self.db.schedule(post_id, when, private_recipient_id=private_recipient_id)
 
     async def create_scheduled(
         self,

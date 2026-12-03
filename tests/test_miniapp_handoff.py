@@ -28,7 +28,7 @@ class MiniappHandoffTests(unittest.TestCase):
         keyboard = draft_keyboard(42, set(), settings)
         buttons = [b for row in keyboard.inline_keyboard for b in row]
         self.assertEqual(buttons[0].web_app.url, "https://club.example/admin/publications/42")
-        self.assertEqual([b.callback_data for b in buttons[1:]], ["event:42", "now:42", "schedule:42", "cancel:42"])
+        self.assertEqual([b.callback_data for b in buttons[1:]], ["mode:42:admin_dm", "event:42", "now:42", "schedule:42", "cancel:42"])
 
     def test_unconfigured_miniapp_keeps_existing_keyboard(self):
         keyboard = draft_keyboard(42, set(), SimpleNamespace(targets=()))
