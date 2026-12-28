@@ -211,7 +211,7 @@ class UserEventMenuTests(unittest.TestCase):
         )
         db.update_registration_flow.assert_awaited_once_with(201, "itmo_student")
         self.assertIn(
-            "студентом ИТМО", callback.message.edit_text.await_args.args[0]
+            "студент/сотрудник ИТМО", callback.message.edit_text.await_args.args[0]
         )
 
     def test_closed_event_signup_does_not_change_profile(self):
@@ -254,7 +254,7 @@ class UserEventMenuTests(unittest.TestCase):
         )
         db.update_profile_edit.assert_awaited_once_with(201, "itmo_student")
         self.assertIn(
-            "студентом ИТМО", callback.message.edit_text.await_args.args[0]
+            "студент/сотрудник ИТМО", callback.message.edit_text.await_args.args[0]
         )
 
     def test_reminder_choice_completes_registration_with_questionnaire(self):

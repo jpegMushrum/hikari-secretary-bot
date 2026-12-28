@@ -39,6 +39,8 @@ from ..runtime import AppContext
 
 log = logging.getLogger(__name__)
 
+ITMO_QUESTION = "Вы студент/сотрудник ИТМО?"
+
 
 class RegistrationHandlers:
     def __init__(self, context: AppContext, access: AdminAccess):
@@ -150,7 +152,7 @@ class RegistrationHandlers:
                 f"👤 Ваш профиль\n\n"
                 f"Имя и фамилия: {profile['full_name']}\n"
                 f"Гражданин РФ: {citizen}\n"
-                f"Студент ИТМО: {student}\n"
+                f"Студент/сотрудник ИТМО: {student}\n"
                 f"Предлагать оставить обратную связь: {self._yes_no(feedback_enabled)}"
             )
         await send(
@@ -549,7 +551,7 @@ class RegistrationHandlers:
                 callback.from_user.id, "itmo_student"
             )
             await callback.message.edit_text(
-                "Вы являетесь студентом ИТМО?",
+                ITMO_QUESTION,
                 reply_markup=binary_registration_keyboard(post_id, "itmo_student"),
             )
         else:
@@ -613,7 +615,7 @@ class RegistrationHandlers:
                 callback.from_user.id, "itmo_student"
             )
             await callback.message.edit_text(
-                "Вы являетесь студентом ИТМО?",
+                ITMO_QUESTION,
                 reply_markup=profile_answer_keyboard("itmo_student"),
             )
         else:
