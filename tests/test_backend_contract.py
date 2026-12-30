@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from app.backend import BackendDatabase
+from app.backend import BackendDatabase, BackendError
 from app.contracts import CapacityLimitReached
 
 
@@ -19,6 +19,21 @@ class FakeClient:
 
     async def close(self):
         pass
+
+
+class AdministratorContractTests(unittest.IsolatedAsyncioTestCase):
+    async def test_roles_are_queried_for_each_action(self):
+        client = FakeClient([{"telegram_ids": [123, 456]}, {"telegram_ids": [456]}])
+        database = BackendDatabase(client)
+        self.assertEqual(await database.administrator_ids(), {123, 456})
+        self.assertEqual(await database.administrator_ids(), {456})
+        self.assertEqual(client.calls, [("GET", "/internal/bot/v1/administrators", {})] * 2)
+
+    async def test_malformed_role_list_is_not_a_valid_grant_or_revocation(self):
+        for value in (None, {}, [], {"telegram_ids": None}, {"telegram_ids": [1, True]},
+                      {"telegram_ids": ["123"]}, {"telegram_ids": [0]}):
+            with self.subTest(value=value), self.assertRaises(BackendError):
+                await BackendDatabase(FakeClient([value])).administrator_ids()
 
 
 class BackendPublicationContractTests(unittest.IsolatedAsyncioTestCase):

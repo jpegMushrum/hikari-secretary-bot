@@ -5,7 +5,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, Message
 
 from ..access import AdminAccess
-from ..miniapp_menu import set_personal_menu
+from ..miniapp_menu import PersonalMenus
 from ..keyboards import (
     admin_menu_keyboard,
     user_menu_keyboard,
@@ -23,6 +23,7 @@ class CoreHandlers:
     ):
         self.context = context
         self.access = access
+        self.menus = PersonalMenus(context, access)
         self.registrations = registrations
 
     def register(self, router: Router) -> None:
@@ -49,14 +50,14 @@ class CoreHandlers:
     async def start(self, message: Message) -> None:
         if not message.from_user or message.chat.type != "private":
             return
-        await set_personal_menu(self.context.bot, self.context.settings, message.from_user.id)
+        admin = await self.menus.refresh(message.from_user.id)
         payload = (message.text or "").partition(" ")[2].strip()
         if payload.startswith("event_") and payload[6:].isdigit():
             await self.registrations.begin_registration(
                 message.from_user, message.answer, int(payload[6:])
             )
             return
-        if not self.access.is_admin(message.from_user.id):
+        if not admin:
             await self._send_user_home(message.answer, False)
             return
         await self._send_admin_home(message.answer)
@@ -96,7 +97,7 @@ class CoreHandlers:
             return
         await self._send_user_home(
             callback.message.edit_text,
-            self.access.is_admin(callback.from_user.id),
+            await self.access.is_admin(callback.from_user.id),
         )
         await callback.answer()
 

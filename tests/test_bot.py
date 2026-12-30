@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
 from app.access import AdminAccess
+from app.runtime import RuntimeState
 from app.handlers.registrations import RegistrationHandlers
 from app.contracts import Page
 from app.keyboards import (
@@ -24,7 +25,10 @@ from app.presentation import (
 
 
 def make_access(*admin_ids: int) -> AdminAccess:
-    context = SimpleNamespace(settings=SimpleNamespace(admin_ids=frozenset(admin_ids)))
+    context = SimpleNamespace(
+        db=SimpleNamespace(administrator_ids=AsyncMock(return_value=frozenset(admin_ids))),
+        state=RuntimeState(),
+    )
     return AdminAccess(context)
 
 

@@ -17,9 +17,8 @@ def main() -> None:
     )
     settings = load_settings()
     log.info(
-        "Configuration loaded: admins=%s targets=%s timezone=%s scheduler_interval=%ss "
+        "Configuration loaded: targets=%s timezone=%s scheduler_interval=%ss "
         "reminder_options=%s backend_api=%s",
-        len(settings.admin_ids),
         len(settings.targets),
         settings.timezone_name,
         settings.scheduler_interval_seconds,

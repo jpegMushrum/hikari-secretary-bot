@@ -10,7 +10,8 @@ from app.workers.scheduler import SchedulerWorker
 class SantaDeliveryTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.bot = SimpleNamespace(send_message=AsyncMock())
-        self.db = SimpleNamespace(notification_succeeded=AsyncMock(), notification_failed=AsyncMock())
+        self.db = SimpleNamespace(notification_succeeded=AsyncMock(), notification_failed=AsyncMock(),
+                                  administrator_ids=AsyncMock(return_value={234}))
         settings = SimpleNamespace(miniapp_url="https://club.example", max_delivery_attempts=5)
         self.worker = SchedulerWorker(SimpleNamespace(bot=self.bot, db=self.db, settings=settings))
         self.notice = dict(id=12, topic="santa.notice", telegram_user_id=234,
@@ -23,6 +24,14 @@ class SantaDeliveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(kwargs["parse_mode"])
         self.assertEqual(kwargs["reply_markup"].inline_keyboard[0][0].web_app.url, "https://club.example/santa")
         self.db.notification_succeeded.assert_awaited_once_with(12)
+        self.db.administrator_ids.assert_not_awaited()
+
+    async def test_revoked_admin_does_not_receive_queued_participant_details(self):
+        self.db.administrator_ids.return_value = {456}
+        await self.worker._deliver_notification(dict(self.notice, path="/admin/santa"))
+        self.bot.send_message.assert_not_awaited()
+        self.db.notification_succeeded.assert_not_awaited()
+        self.assertEqual(self.db.notification_failed.await_args.args[::2], (12, 1))
 
     async def test_blocked_recipient_does_not_block_other_notifications(self):
         self.bot.send_message.side_effect = TelegramForbiddenError(

@@ -29,7 +29,6 @@ class Target:
 @dataclass(frozen=True, slots=True)
 class Settings:
     telegram_bot_token: str
-    admin_ids: frozenset[int]
     timezone: ZoneInfo
     timezone_name: str
     media_dir: Path
@@ -94,14 +93,6 @@ def load_settings() -> Settings:
         parsed = urlsplit(miniapp_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.path or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("MINIAPP_URL должен быть HTTPS URL без query, fragment и учётных данных")
-    admin_ids_raw = _required("ADMIN_IDS")
-    try:
-        admin_ids = frozenset(int(value.strip()) for value in admin_ids_raw.split(",") if value.strip())
-    except ValueError as exc:
-        raise ValueError("ADMIN_IDS должен содержать Telegram ID через запятую") from exc
-    if not admin_ids:
-        raise ValueError("ADMIN_IDS не должен быть пустым")
-
     timezone_name = os.getenv("TIMEZONE", "Europe/Moscow").strip()
     try:
         timezone = ZoneInfo(timezone_name)
@@ -138,7 +129,6 @@ def load_settings() -> Settings:
 
     return Settings(
         telegram_bot_token=_required("TELEGRAM_BOT_TOKEN"),
-        admin_ids=admin_ids,
         timezone=timezone,
         timezone_name=timezone_name,
         media_dir=media_dir,

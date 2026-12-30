@@ -60,6 +60,13 @@ class SchedulerWorker:
             delivery.id, delivery.post_id, delivery.target_key, delivery.attempts + 1,
         )
         try:
+            if delivery.delivery_mode == "admin_dm":
+                admins = await self.context.db.administrator_ids()
+                if int(delivery.destination) not in admins:
+                    await self.context.db.delivery_failed(
+                        delivery.id, "Получатель больше не является администратором.", 1
+                    )
+                    return
             registration_url = None
             if delivery.event_enabled and self.context.bot_username:
                 registration_url = (
@@ -106,6 +113,12 @@ class SchedulerWorker:
                 path = notification["path"]
                 if path not in ("/santa", "/admin/santa"):
                     raise ValueError("Invalid Santa notification route")
+                recipient = int(notification["telegram_user_id"])
+                if path == "/admin/santa" and recipient not in await self.context.db.administrator_ids():
+                    await self.context.db.notification_failed(
+                        int(notification["id"]), "Получатель больше не является администратором.", 1
+                    )
+                    return
                 url = self.context.settings.miniapp_url
                 rows = []
                 profile_url = notification.get("profile_url")
@@ -116,7 +129,6 @@ class SchedulerWorker:
                 if url:
                     rows.append([InlineKeyboardButton(text="Тайный Санта", web_app=WebAppInfo(url=url + path))])
                 markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
-                recipient = int(notification["telegram_user_id"])
                 try:
                     await self.context.bot.send_message(recipient, notification["text"], parse_mode=None, reply_markup=markup)
                 except TelegramBadRequest as error:
@@ -232,6 +244,9 @@ class SchedulerWorker:
                     + (f": {item['last_error']}" if item["last_error"] else "")
                 )
             try:
+                if notice["creator_id"] not in await self.context.db.administrator_ids():
+                    await self.context.db.mark_notified(notice["id"])
+                    continue
                 await self.context.bot.send_message(notice["creator_id"], "\n".join(lines))
                 await self.context.db.mark_notified(notice["id"])
                 # Shared publication previews retain media after delivery.
@@ -251,7 +266,8 @@ class SchedulerWorker:
 
     async def _notify_admin(self, admin_id: int, text: str) -> None:
         try:
-            await self.context.bot.send_message(admin_id, text)
+            if admin_id in await self.context.db.administrator_ids():
+                await self.context.bot.send_message(admin_id, text)
         except Exception:
             log.exception("Could not send delivery status to admin %s", admin_id)
 
@@ -263,7 +279,7 @@ class SchedulerWorker:
                 f"Причина: {notice['error'][:500]}"
             )
             delivered = False
-            for admin_id in self.context.settings.admin_ids:
+            for admin_id in await self.context.db.administrator_ids():
                 try:
                     await self.context.bot.send_message(admin_id, text)
                     delivered = True

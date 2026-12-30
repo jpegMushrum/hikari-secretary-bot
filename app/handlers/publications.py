@@ -233,7 +233,7 @@ class PublicationHandlers:
         try:
             await asyncio.sleep(1)
             album = self.context.state.albums.pop(key, None)
-            if album:
+            if album and await self.access.guard_message(album.messages[0]):
                 album.messages.sort(key=lambda item: item.message_id)
                 await self._create_draft(album.messages)
         except asyncio.CancelledError:

@@ -158,12 +158,12 @@ class RegistrationHandlers:
         await send(
             text,
             reply_markup=profile_keyboard(
-                self._is_admin(user_id), feedback_enabled
+                await self._is_admin(user_id), feedback_enabled
             ),
         )
 
-    def _is_admin(self, user_id: int) -> bool:
-        return bool(self.access and self.access.is_admin(user_id))
+    async def _is_admin(self, user_id: int) -> bool:
+        return bool(self.access and await self.access.is_admin(user_id))
 
     @staticmethod
     def _yes_no(value: int | None) -> str:
@@ -194,7 +194,7 @@ class RegistrationHandlers:
         if not events:
             await send(
                 "Ближайших мероприятий пока нет.",
-                reply_markup=user_events_keyboard([], self._is_admin(user_id)),
+                reply_markup=user_events_keyboard([], await self._is_admin(user_id)),
             )
             return
         page_size = 10
@@ -214,7 +214,7 @@ class RegistrationHandlers:
                 lines.append(f"   🔔 Напоминание: {self._reminder_label(event)}")
         await send(
             "\n".join(lines),
-            reply_markup=user_events_keyboard(events, self._is_admin(user_id), page, pages),
+            reply_markup=user_events_keyboard(events, await self._is_admin(user_id), page, pages),
         )
 
     @staticmethod
@@ -626,7 +626,7 @@ class RegistrationHandlers:
             await callback.message.edit_text(
                 "Профиль сохранён.",
                 reply_markup=user_menu_keyboard(
-                    show_admin_return=self._is_admin(callback.from_user.id)
+                    show_admin_return=await self._is_admin(callback.from_user.id)
                 ),
             )
         await callback.answer()
@@ -693,7 +693,7 @@ class RegistrationHandlers:
                 return
             if error.code == "profile_incomplete":
                 await self.context.db.delete_registration_flow(user_id, post_id, "reminder")
-                await callback.message.edit_text("Сначала заполните профиль.", reply_markup=user_menu_keyboard(self._is_admin(user_id)))
+                await callback.message.edit_text("Сначала заполните профиль.", reply_markup=user_menu_keyboard(await self._is_admin(user_id)))
                 await callback.answer()
                 return
             raise

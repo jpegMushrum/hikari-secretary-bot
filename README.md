@@ -1,6 +1,6 @@
 # Hikari Secretary · Telegram Bot
 
-![Версия 1.1.2](https://img.shields.io/badge/version-v1.1.2-5865F2)
+![Версия 1.2.0](https://img.shields.io/badge/version-v1.2.0-5865F2)
 
 Telegram-компонент [платформы Hikari Secretary](https://github.com/jpegMushrum/hikari-secretary).
 Информация о клубе, возможностях платформы, версиях и запуске находится
@@ -20,6 +20,7 @@ Telegram-компонент [платформы Hikari Secretary](https://github
 
 Стек: **Python 3.12, aiogram**. Данные и бизнес-правила принадлежат Go backend;
 бот использует внутренний API и не подключается к PostgreSQL напрямую.
+Действующие роли администраторов бот также получает из внутреннего API.
 
 ## Разработка
 

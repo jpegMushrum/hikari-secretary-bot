@@ -1,5 +1,7 @@
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,14 +11,18 @@ from app.access import AdminAccess
 from app.bot import SecretaryBot
 from app.handlers.core import CoreHandlers
 from app.keyboards import admin_menu_keyboard, queue_cancel_keyboard
+from app.miniapp_menu import PersonalMenus
+from app.runtime import RuntimeState
 
 
 class CoreHandlersTests(unittest.TestCase):
-    @staticmethod
-    def _context(*admin_ids: int) -> SimpleNamespace:
+    def _context(self, *admin_ids: int) -> SimpleNamespace:
+        folder = self.enterContext(tempfile.TemporaryDirectory())
         return SimpleNamespace(
-            settings=SimpleNamespace(admin_ids=frozenset(admin_ids), miniapp_url=None, local_miniapp_url=None),
-            db=SimpleNamespace(pending_posts_limit_reached=AsyncMock(return_value=False)),
+            settings=SimpleNamespace(media_dir=Path(folder) / "media", miniapp_url=None, local_miniapp_url=None),
+            db=SimpleNamespace(pending_posts_limit_reached=AsyncMock(return_value=False),
+                               administrator_ids=AsyncMock(return_value=frozenset(admin_ids))),
+            state=RuntimeState(),
         )
 
     @staticmethod
@@ -110,10 +116,13 @@ class TelegramMenuTests(unittest.TestCase):
             set_chat_menu_button=AsyncMock(),
         )
         secretary = object.__new__(SecretaryBot)
+        folder = self.enterContext(tempfile.TemporaryDirectory())
         secretary.context = SimpleNamespace(
             bot=bot,
-            settings=SimpleNamespace(admin_ids=frozenset({100})),
+            settings=SimpleNamespace(media_dir=Path(folder) / "media"),
+            state=RuntimeState(), db=SimpleNamespace(administrator_ids=AsyncMock(return_value={100})),
         )
+        secretary.menus = PersonalMenus(secretary.context, AdminAccess(secretary.context))
 
         asyncio.run(secretary._configure_telegram_menu())
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -50,7 +51,8 @@ class BackendClient:
             except (aiohttp.ContentTypeError, ValueError):
                 payload = {"error": "invalid_backend_response"}
             if response.status >= 400:
-                raise BackendError(response.status, str(payload.get("error", "unknown")))
+                code = payload.get("error", "unknown") if isinstance(payload, dict) else "unknown"
+                raise BackendError(response.status, str(code))
             return payload
 
     async def upload_photo(self, data: bytes) -> str:
@@ -91,6 +93,16 @@ class BackendDatabase:
 
     async def close(self) -> None:
         await self.client.close()
+
+    async def administrator_ids(self) -> frozenset[int]:
+        # A role lookup also runs on participant screens. Don't wait for the
+        # long request timeout used by the publication API.
+        async with asyncio.timeout(5):
+            payload = await self.client.request("GET", "/internal/bot/v1/administrators")
+        ids = payload.get("telegram_ids") if isinstance(payload, dict) else None
+        if not isinstance(ids, list) or any(type(value) is not int or value <= 0 for value in ids):
+            raise BackendError(502, "invalid_administrators_response")
+        return frozenset(ids)
 
     async def profile(self, user_id: int) -> dict | None:
         try:

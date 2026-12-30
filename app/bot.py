@@ -9,12 +9,11 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
     BotCommand,
     BotCommandScopeAllPrivateChats,
-    BotCommandScopeChat,
     ErrorEvent,
 )
 
 from .access import AdminAccess
-from .miniapp_menu import club_menu, configure_personal_menus
+from .miniapp_menu import club_menu
 from .backend import BackendClient, BackendDatabase, BackendError
 from .config import Settings
 from .handlers.core import CoreHandlers
@@ -52,6 +51,7 @@ class SecretaryBot:
             self.context, access, publication_service
         )
         core = CoreHandlers(self.context, access, registrations)
+        self.menus = core.menus
         inbox = InboxHandlers(registrations, publications)
 
         core.register(self.router)
@@ -96,6 +96,7 @@ class SecretaryBot:
             asyncio.create_task(worker.run(), name=f"worker:{worker.name}")
             for worker in self.workers if self.settings.background_workers_enabled
         ]
+        worker_tasks.append(asyncio.create_task(self.menus.run(), name="personal-menus"))
         try:
             await self.dispatcher.start_polling(
                 self.bot,
@@ -138,27 +139,8 @@ class SecretaryBot:
             BotCommand(command="events", description="Ближайшие мероприятия"),
             BotCommand(command="profile", description="Настройка профиля"),
         ]
-        admin_commands = [
-            BotCommand(command="start", description="Открыть панель администратора"),
-            BotCommand(command="queue", description="Очередь публикаций"),
-            BotCommand(command="registrations", description="Мероприятия и участники"),
-            BotCommand(command="events", description="Ближайшие мероприятия"),
-            BotCommand(command="profile", description="Настройка профиля"),
-            BotCommand(command="help", description="Помощь"),
-        ]
         await self.bot.set_my_commands(
             user_commands, scope=BotCommandScopeAllPrivateChats()
         )
         await self.bot.set_chat_menu_button(menu_button=club_menu(self.settings))
-        await configure_personal_menus(self.bot, self.settings)
-        for admin_id in self.settings.admin_ids:
-            try:
-                await self.bot.set_my_commands(
-                    admin_commands, scope=BotCommandScopeChat(chat_id=admin_id)
-                )
-            except TelegramBadRequest:
-                log.warning(
-                    "Could not configure command menu for admin_id=%s; "
-                    "the administrator may need to start the bot first",
-                    admin_id,
-                )
+        await self.menus.reconcile()
