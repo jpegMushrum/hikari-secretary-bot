@@ -4,7 +4,7 @@
 [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), а номера версий следуют
 [Semantic Versioning](https://semver.org/lang/ru/).
 
-## [1.2.0] — в разработке
+## [1.2.0] — 2026-12-30
 
 - Бот получает права и список администраторов от backend и обновляет команды и меню без перезапуска.
 
